@@ -28,14 +28,14 @@
   .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.03); }
   .btn {
     border: none; border-radius: 10px; padding: 10px 14px; font-weight: 700; font-size: 14px;
-    cursor: pointer; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    cursor: pointer; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none;
   }
   .btn:active { transform: scale(0.98); }
   .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--ink); }
   .btn-gold { background: var(--gold); color: #fff; }
   .btn-danger { background: var(--danger); color: #fff; }
   .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
   .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   input, select {
@@ -57,6 +57,7 @@
   .st-Ready { background: #dcfce7; color: #15803d; }
   .st-Served { background: #f3f4f6; color: #374151; }
   .st-Paid { background: #e5e7eb; color: #6b7280; }
+  .st-Cancelled { background: #fee2e2; color: #b91c1c; }
   nav.bottom-nav {
     position: fixed; bottom: 0; left: 0; right: 0; background: var(--card);
     border-top: 1px solid var(--border); display: flex; z-index: 30;
@@ -87,6 +88,13 @@
   .kpi { text-align: center; padding: 12px; }
   .kpi h2 { font-size: 22px; color: var(--accent); }
   .actions-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+  .qr-box { text-align: center; padding: 10px; border: 1px dashed var(--border); border-radius: 12px; margin-top: 8px; }
+  .qr-box img { width: 164px; height: 164px; margin: 6px auto; display: block; border-radius: 8px; }
+  @media print {
+    header, nav.bottom-nav, .toast, .no-print { display: none !important; }
+    body { background: #fff; padding: 0; }
+    .card { box-shadow: none; border: 1px solid #000; }
+  }
 </style>
 </head>
 <body>
@@ -100,17 +108,23 @@
 <div id="toast" class="toast"></div>
 <main id="app"></main>
 <nav id="bottomNav" class="bottom-nav"></nav>
-  <script>
+<script>
 window.addEventListener("error", (e) => {
   const st = document.getElementById("syncStatus");
   if (st) st.textContent = "Err: " + (e.message || "JS error");
 });
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+}
 
 const SUPABASE_URL = "https://ngqeusecclvehoksupwa.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ncWV1c2VjY2x2ZWhva3N1cHdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MjU4ODUsImV4cCI6MjExMzMwMTg4NX0._bdm1A33BomqHNmVe8nhDNHbPP-2oEORQ9GZ1LbxMmE";
 const FALLBACK_IMG = "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" fill="#e6efe9"/><text x="60" y="66" font-size="36" text-anchor="middle">🍽️</text></svg>`);
 
 let PINS = JSON.parse(localStorage.getItem("rp_pins") || "null") || { waiter: "1111", kitchen: "2222", owner: "9999" };
+let BILL_CFG = JSON.parse(localStorage.getItem("rp_bill_cfg") || "null") || {
+  name: "Royal Plaza", upi: "royalplaza@upi", qr_url: "", gst: 5, discount: 0
+};
 
 let sb = null;
 try {
@@ -121,8 +135,8 @@ try {
 
 let role = "customer", tab = "menu";
 let tableNo = Number(new URLSearchParams(location.search).get("table")) || 1;
-let selectedCat = "All", cart = [], activeWaiterTable = 1;
-let editingDishId = null;
+let selectedCat = "All", vegFilter = "all", searchQuery = "";
+let cart = [], activeWaiterTable = 1, editingDishId = null, onlyTodaySales = false;
 
 const DEFAULT_MENU = [
   { id: "1", name: "Paneer Tikka", category: "Starters", price: 220, is_veg: true, available: true, image_url: "" },
@@ -140,6 +154,7 @@ function saveLocal() {
   localStorage.setItem("rp_menu", JSON.stringify(menu));
   localStorage.setItem("rp_orders", JSON.stringify(orders));
   localStorage.setItem("rp_pins", JSON.stringify(PINS));
+  localStorage.setItem("rp_bill_cfg", JSON.stringify(BILL_CFG));
 }
 function showToast(msg) {
   const t = document.getElementById("toast");
@@ -151,27 +166,67 @@ function imgSrc(url) {
   const u = (url || "").trim();
   return /^https?:\/\//i.test(u) ? u : FALLBACK_IMG;
 }
+function applySettingsRow(d) {
+  if (!d) return;
+  BILL_CFG = {
+    name: d.name || "Royal Plaza",
+    upi: d.upi_id || "",
+    qr_url: d.qr_url || "",
+    gst: Number(d.gst ?? 5),
+    discount: Number(d.discount ?? 0)
+  };
+}
+function calcBill(subtotal) {
+  const sub = Number(subtotal || 0);
+  const discPct = Math.max(0, Math.min(100, Number(BILL_CFG.discount || 0)));
+  const gstPct = Math.max(0, Math.min(28, Number(BILL_CFG.gst || 0)));
+  const discountAmt = +(sub * discPct / 100).toFixed(2);
+  const taxable = Math.max(0, sub - discountAmt);
+  const gstAmt = +(taxable * gstPct / 100).toFixed(2);
+  const grandTotal = Math.round(taxable + gstAmt);
+  return { sub, discPct, discountAmt, gstPct, gstAmt, grandTotal };
+}
+function upiUri(amount, orderId) {
+  const upi = (BILL_CFG.upi || "").trim();
+  if (!upi) return "";
+  const pn = encodeURIComponent(BILL_CFG.name || "Royal Plaza");
+  const tn = encodeURIComponent(`Order ${orderId}`);
+  return `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${Number(amount)}&cu=INR&tn=${tn}`;
+}
+function renderPaymentBox(amount, orderId) {
+  const uri = upiUri(amount, orderId);
+  const qrImg = BILL_CFG.qr_url
+    ? imgSrc(BILL_CFG.qr_url)
+    : (uri ? `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(uri)}` : "");
+  if (!qrImg && !uri) return "";
+  return `<div class="qr-box">
+    <div class="muted">Pay ₹${amount} · UPI: <b>${BILL_CFG.upi || "QR"}</b></div>
+    ${qrImg ? `<img src="${qrImg}" alt="Payment QR" onerror="this.style.display='none'" />` : ""}
+    ${uri ? `<a class="btn btn-sm btn-gold" href="${uri}">Open UPI App</a>` : ""}
+  </div>`;
+}
 
 async function initData() {
   const st = document.getElementById("syncStatus");
+  document.querySelector(".brand").textContent = (BILL_CFG.name || "ROYAL PLAZA").toUpperCase();
   render();
-  if (!sb) { st.textContent = "Demo Mode (Local)"; return; }
-  st.textContent = "Live Sync On";
+  if (!sb) { st.textContent = navigator.onLine ? "Demo Mode (Local)" : "Offline (Local)"; return; }
+  st.textContent = navigator.onLine ? "Live Sync On" : "Offline (Local)";
   try {
-    const [mRes, oRes, pRes] = await Promise.all([
+    const [mRes, oRes, pRes, sRes] = await Promise.all([
       sb.from("menu_items").select("*").order("category"),
       sb.from("restaurant_orders").select("*").order("created_at", { ascending: false }),
-      sb.from("app_pins").select("*")
+      sb.from("app_pins").select("*"),
+      sb.from("app_settings").select("*").eq("id", "default").maybeSingle()
     ]);
-    if (mRes.data && mRes.data.length) { menu = mRes.data; }
-    if (oRes.data) { orders = oRes.data; }
-    if (pRes.data && pRes.data.length) {
-      pRes.data.forEach(r => { if (r.role && r.pin) PINS[r.role] = String(r.pin); });
-    }
-    saveLocal(); render();
-  } catch (err) {
-    st.textContent = "Offline / Local";
-  }
+    if (mRes.data && mRes.data.length) menu = mRes.data;
+    if (oRes.data) orders = oRes.data;
+    if (pRes.data && pRes.data.length) pRes.data.forEach(r => { if (r.role && r.pin) PINS[r.role] = String(r.pin); });
+    if (sRes.data) applySettingsRow(sRes.data);
+    saveLocal();
+    document.querySelector(".brand").textContent = (BILL_CFG.name || "ROYAL PLAZA").toUpperCase();
+    render();
+  } catch (err) { st.textContent = "Offline / Local"; }
 
   sb.channel("rp-live")
     .on("postgres_changes", { event: "*", schema: "public", table: "restaurant_orders" }, payload => {
@@ -194,6 +249,13 @@ async function initData() {
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "app_pins" }, payload => {
       if (payload.new && payload.new.role && payload.new.pin) { PINS[payload.new.role] = String(payload.new.pin); saveLocal(); }
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, payload => {
+      if (!payload.new) return;
+      applySettingsRow(payload.new);
+      saveLocal();
+      document.querySelector(".brand").textContent = (BILL_CFG.name || "ROYAL PLAZA").toUpperCase();
+      render();
     }).subscribe();
 }
 
@@ -223,10 +285,11 @@ function changeQty(id, delta) {
 }
 async function placeOrder(forTable) {
   if (!cart.length) return showToast("Cart is empty!");
-  const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const bill = calcBill(subtotal);
   const newOrder = {
     id: "ORD-" + Date.now().toString().slice(-5), table_no: Number(forTable),
-    items: [...cart], total, status: "Placed",
+    items: [...cart], total: bill.grandTotal, status: "Placed",
     note: document.getElementById("orderNote")?.value || "", created_at: new Date().toISOString()
   };
   orders.unshift(newOrder); cart = []; saveLocal();
@@ -245,14 +308,36 @@ async function updateOrderStatus(id, status) {
   if (sb) await sb.from("restaurant_orders").update({ status }).eq("id", id);
   showToast(`Order ${id} -> ${status}`); render();
 }
-async function uploadDishPhoto(file) {
-  if (!file || !sb) return "";
-  const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-  const filePath = `dish-${Date.now()}-${Math.random().toString(36).slice(2,7)}.${ext}`;
-  const { error } = await sb.storage.from("menu-images").upload(filePath, file, { cacheControl: "3600", upsert: true });
-  if (error) { showToast("Photo upload error: " + error.message); return ""; }
-  const { data } = sb.storage.from("menu-images").getPublicUrl(filePath);
+async function compressImage(file, maxSide = 900, quality = 0.75) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => resolve(blob || file), "image/jpeg", quality);
+      };
+      img.onerror = () => resolve(file);
+      img.src = reader.result;
+    };
+    reader.onerror = () => resolve(file);
+    reader.readAsDataURL(file);
+  });
+}
+async function uploadStorageBlob(path, blob) {
+  if (!blob || !sb) return "";
+  const { error } = await sb.storage.from("menu-images").upload(path, blob, { contentType: "image/jpeg", cacheControl: "3600", upsert: true });
+  if (error) { showToast("Upload error: " + error.message); return ""; }
+  const { data } = sb.storage.from("menu-images").getPublicUrl(path);
   return data?.publicUrl || "";
+}
+async function uploadDishPhoto(file) {
+  const blob = await compressImage(file);
+  return uploadStorageBlob(`dish-${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`, blob);
 }
 async function saveDishForm(e) {
   e.preventDefault();
@@ -265,29 +350,22 @@ async function saveDishForm(e) {
   if (!name || isNaN(price) || price <= 0) return showToast("Valid name & price टाक!");
 
   if (fileInput && fileInput.files && fileInput.files[0]) {
-    showToast("Photo uploading...");
+    showToast("Compressing & uploading...");
     const uploadedUrl = await uploadDishPhoto(fileInput.files[0]);
     if (uploadedUrl) image_url = uploadedUrl;
   }
-
   if (editingDishId) {
     const idx = menu.findIndex(m => String(m.id) === String(editingDishId));
     const updated = { ...(idx >= 0 ? menu[idx] : { available: true }), id: editingDishId, name, category, price, is_veg, image_url };
     if (idx >= 0) menu[idx] = updated;
     saveLocal();
-    if (sb) {
-      const { error } = await sb.from("menu_items").update({ name, category, price, is_veg, image_url }).eq("id", editingDishId);
-      if (error) showToast("DB update error: " + error.message);
-    }
+    if (sb) { const { error } = await sb.from("menu_items").update({ name, category, price, is_veg, image_url }).eq("id", editingDishId); if (error) showToast("DB update error: " + error.message); }
     editingDishId = null; showToast("Dish updated!");
   } else {
     const id = (crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now());
     const item = { id, name, category, price, is_veg, available: true, image_url };
     menu.unshift(item); saveLocal();
-    if (sb) {
-      const { error } = await sb.from("menu_items").insert([item]);
-      if (error) showToast("DB insert error: " + error.message);
-    }
+    if (sb) { const { error } = await sb.from("menu_items").insert([item]); if (error) showToast("DB insert error: " + error.message); }
     showToast("New dish added!");
   }
   render();
@@ -300,10 +378,7 @@ async function deleteDish(id) {
   cart = cart.filter(c => String(c.id) !== String(id));
   if (String(editingDishId) === String(id)) editingDishId = null;
   saveLocal();
-  if (sb) {
-    const { error } = await sb.from("menu_items").delete().eq("id", id);
-    if (error) showToast("Delete error: " + error.message);
-  }
+  if (sb) { const { error } = await sb.from("menu_items").delete().eq("id", id); if (error) showToast("Delete error: " + error.message); }
   showToast("Dish deleted!"); render();
 }
 async function toggleMenuAvail(id) {
@@ -331,6 +406,41 @@ async function savePins(e) {
   }
   showToast("All PINs updated live!");
 }
+async function saveBillingCfg(e) {
+  e.preventDefault();
+  const name = document.getElementById("cfgName").value.trim() || "Royal Plaza";
+  const upi = document.getElementById("cfgUpi").value.trim();
+  const gst = Number(document.getElementById("cfgGst").value) || 0;
+  const discount = Number(document.getElementById("cfgDisc").value) || 0;
+  let qr_url = document.getElementById("cfgQrUrl").value.trim();
+  const qrFile = document.getElementById("cfgQrFile")?.files?.[0];
+
+  if (qrFile && sb) {
+    showToast("QR uploading...");
+    const blob = await compressImage(qrFile, 700, 0.8);
+    const uploaded = await uploadStorageBlob(`qr/upi-qr-${Date.now()}.jpg`, blob);
+    if (uploaded) qr_url = uploaded;
+  }
+
+  BILL_CFG = { name, upi, qr_url, gst, discount };
+  saveLocal();
+  document.querySelector(".brand").textContent = name.toUpperCase();
+  if (sb) {
+    const { error } = await sb.from("app_settings").upsert({
+      id: "default", name, upi_id: upi, qr_url, gst, discount, updated_at: new Date().toISOString()
+    }, { onConflict: "id" });
+    if (error) return showToast("Settings sync error: " + error.message);
+  }
+  showToast("UPI & Billing updated live!"); render();
+}
+async function clearPaidOrders() {
+  if (!confirm("सर्व Paid/Cancelled orders क्लिअर करायचे का?")) return;
+  const paidIds = orders.filter(o => ["Paid", "Cancelled"].includes(o.status)).map(o => o.id);
+  orders = orders.filter(o => !["Paid", "Cancelled"].includes(o.status));
+  saveLocal();
+  if (sb && paidIds.length) await sb.from("restaurant_orders").delete().in("id", paidIds);
+  showToast("Cleared settled orders!"); render();
+}
 function shareWhatsApp(text, phone = "") {
   const cleanPhone = String(phone || "").replace(/\D/g, "");
   const url = cleanPhone
@@ -338,10 +448,21 @@ function shareWhatsApp(text, phone = "") {
     : `https://wa.me/?text=${encodeURIComponent(text)}`;
   window.open(url, "_blank");
 }
-function formatOrderText(o, title = "ROYAL PLAZA - ORDER") {
+function formatOrderText(o, title = "ORDER") {
+  const sub = (o.items || []).reduce((s, i) => s + Number(i.price || 0) * Number(i.qty || 0), 0);
+  const b = calcBill(sub);
   const items = (o.items || []).map(i => `• ${i.name} ×${i.qty} = ₹${Number(i.price || 0) * Number(i.qty || 0)}`).join("\n");
-  const noteLine = o.note ? `\nNote: ${o.note}` : "";
-  return `${title}\nTable: #${o.table_no}\nOrder ID: ${o.id}\nStatus: ${o.status}${noteLine}\n\n${items}\n\nTotal: ₹${o.total}`;
+  const lines = [
+    `${BILL_CFG.name || "ROYAL PLAZA"} - ${title}`,
+    `Table: #${o.table_no} | Order: ${o.id} | Status: ${o.status}`,
+    "", items, "",
+    `Subtotal: ₹${b.sub}`,
+    b.discPct ? `Discount (${b.discPct}%): -₹${b.discountAmt}` : "",
+    b.gstPct ? `GST (${b.gstPct}%): +₹${b.gstAmt}` : "",
+    `Grand Total: ₹${o.total}`,
+    BILL_CFG.upi ? `UPI: ${BILL_CFG.upi}` : ""
+  ].filter(Boolean);
+  return lines.join("\n");
 }
 function shareOrderById(id, title) {
   const o = orders.find(x => String(x.id) === String(id));
@@ -350,18 +471,32 @@ function shareOrderById(id, title) {
   shareWhatsApp(formatOrderText(o, title), phone);
 }
 function shareDailyReport() {
-  const paid = orders.filter(o => o.status === "Paid");
-  const revenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
-  const text = `ROYAL PLAZA - DAILY REPORT\nOrders: ${orders.length}\nPaid: ${paid.length}\nTotal Sales: ₹${revenue}`;
+  const list = getSalesOrders();
+  const paid = list.filter(o => o.status === "Paid");
+  const revenue = paid.reduce((s, o) => s + Number(o.total || 0), 0);
+  const text = `${BILL_CFG.name || "ROYAL PLAZA"} - ${onlyTodaySales ? "TODAY" : "ALL"} REPORT\nOrders: ${list.length}\nPaid: ${paid.length}\nPaid Sales: ₹${revenue}`;
   shareWhatsApp(text);
 }
-function render() {
+function getSalesOrders() {
+  if (!onlyTodaySales) return orders;
+  const today = new Date().toISOString().slice(0, 10);
+  return orders.filter(o => String(o.created_at || "").slice(0, 10) === today);
+}
+function filteredMenu() {
+  return menu.filter(m => {
+    const catOk = selectedCat === "All" || m.category === selectedCat;
+    const vegOk = vegFilter === "all" || (vegFilter === "veg" ? m.is_veg : !m.is_veg);
+    const qOk = !searchQuery || m.name.toLowerCase().includes(searchQuery.toLowerCase());
+    return catOk && vegOk && qOk;
+  });
+}
+  function render() {
   document.getElementById("roleLabel").textContent = role.toUpperCase();
   const app = document.getElementById("app"), nav = document.getElementById("bottomNav");
 
   if (role === "login") {
     nav.innerHTML = "";
-    app.innerHTML = `<div class="card"><h3>Select Role (Royal Plaza)</h3>
+    app.innerHTML = `<div class="card"><h3>Select Role (${BILL_CFG.name})</h3>
       <p class="muted" style="margin:6px 0 14px">Customer: No PIN | Staff: PIN protected</p>
       <div class="grid-2">
         <button class="btn" onclick="switchRole('customer')">Customer</button>
@@ -380,8 +515,16 @@ function render() {
       <button class="${tab==='status'?'active':''}" onclick="tab='status';render()">Status</button>`;
     if (tab === "menu") {
       const cats = ["All", ...new Set(menu.map(m => m.category))];
-      const list = menu.filter(m => selectedCat === "All" || m.category === selectedCat);
-      app.innerHTML = `<div class="row" style="margin-bottom:10px"><b>Table #${tableNo}</b><span class="muted">Zero Commission Direct Order</span></div>
+      const list = filteredMenu();
+      app.innerHTML = `<div class="row" style="margin-bottom:8px"><b>Table #${tableNo}</b><span class="muted">Zero Commission</span></div>
+        <div class="grid-2" style="margin-bottom:8px">
+          <input placeholder="Search dish..." value="${searchQuery.replace(/"/g,'&quot;')}" oninput="searchQuery=this.value;render()" />
+          <select onchange="vegFilter=this.value;render()">
+            <option value="all" ${vegFilter==='all'?'selected':''}>All (Veg/Non-Veg)</option>
+            <option value="veg" ${vegFilter==='veg'?'selected':''}>Veg Only</option>
+            <option value="nonveg" ${vegFilter==='nonveg'?'selected':''}>Non-Veg Only</option>
+          </select>
+        </div>
         <div class="cat-tabs">${cats.map(c => `<button class="cat-tab ${selectedCat===c?'active':''}" onclick="selectedCat='${c}';render()">${c}</button>`).join("")}</div>
         ${list.map(m => {
           const inCart = cart.find(c => String(c.id) === String(m.id));
@@ -395,21 +538,28 @@ function render() {
           </div>`;
         }).join("")}`;
     } else if (tab === "cart") {
-      const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
+      const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
+      const b = calcBill(sub);
       app.innerHTML = `<div class="card"><h3>Your Order (Table #${tableNo})</h3>${!cart.length ? `<p class="muted" style="margin-top:8px">Cart empty.</p>` : `
         ${cart.map(c => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)">
           <div><b>${c.name}</b><div class="muted">₹${c.price} × ${c.qty}</div></div>
           <div class="row"><button class="btn btn-sm btn-outline" onclick="changeQty('${c.id}',-1)">-</button><b>₹${c.price*c.qty}</b><button class="btn btn-sm" onclick="changeQty('${c.id}',1)">+</button></div>
         </div>`).join("")}
         <input id="orderNote" placeholder="Cooking note..." style="margin-top:10px" />
-        <div class="row" style="margin:12px 0"><b>Total</b><b style="font-size:18px">₹${total}</b></div>
+        <div class="muted" style="margin-top:10px">Subtotal: ₹${b.sub}${b.discPct?` · Disc ${b.discPct}%: -₹${b.discountAmt}`:''}${b.gstPct?` · GST ${b.gstPct}%: +₹${b.gstAmt}`:''}</div>
+        <div class="row" style="margin:8px 0 12px"><b>Grand Total</b><b style="font-size:18px">₹${b.grandTotal}</b></div>
         <button class="btn" style="width:100%" onclick="placeOrder(${tableNo})">Place Direct Order</button>`}</div>`;
     } else {
       const myOrders = orders.filter(o => Number(o.table_no) === Number(tableNo));
       app.innerHTML = `<h3>Live Order Status (Table #${tableNo})</h3>` + (!myOrders.length ? `<div class="card muted" style="margin-top:8px">No orders yet.</div>` :
         myOrders.map(o => `<div class="card" style="margin-top:8px"><div class="row"><b>${o.id}</b><span class="status-pill st-${o.status}">${o.status}</span></div>
-        <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div>
-        <div class="row"><b>Total: ₹${o.total}</b><button class="btn btn-sm btn-outline" onclick="shareOrderById('${o.id}','ROYAL PLAZA RECEIPT')">WhatsApp Receipt</button></div></div>`).join(""));
+          <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div>
+          <div class="row"><b>Total: ₹${o.total}</b><div class="row">
+            ${o.status==='Placed'?`<button class="btn btn-sm btn-danger" onclick="updateOrderStatus('${o.id}','Cancelled')">Cancel</button>`:''}
+            <button class="btn btn-sm btn-outline" onclick="shareOrderById('${o.id}','RECEIPT')">WhatsApp</button>
+          </div></div>
+          ${o.status !== 'Paid' && o.status !== 'Cancelled' ? renderPaymentBox(o.total, o.id) : ''}
+        </div>`).join(""));
     }
     return;
   }
@@ -421,29 +571,32 @@ function render() {
       <button class="${tab==='bill'?'active':''}" onclick="tab='bill';render()">Bill</button>`;
     if (tab === "tables") {
       app.innerHTML = `<h3>Tables Overview</h3><div class="grid-3" style="margin-top:10px">` + [1,2,3,4,5,6,7,8,9].map(t => {
-        const active = orders.filter(o => Number(o.table_no) === t && o.status !== "Paid");
+        const active = orders.filter(o => Number(o.table_no) === t && !["Paid","Cancelled"].includes(o.status));
         const hasReady = active.some(o => o.status === "Ready");
         const cls = hasReady ? "ready" : active.length ? "occupied" : "";
         return `<div class="table-box ${cls}" onclick="activeWaiterTable=${t};tab='${active.length?'bill':'worder'}';render()">Table ${t}<div class="muted">${hasReady?'READY!':active.length?active.length+' order':'Free'}</div></div>`;
       }).join("") + `</div>`;
     } else if (tab === "worder") {
       app.innerHTML = `<div class="row" style="margin-bottom:8px"><h3>Take Order: Table ${activeWaiterTable}</h3><button class="btn btn-sm" onclick="placeOrder(${activeWaiterTable})">Send (${cart.reduce((s,c)=>s+c.qty,0)})</button></div>` +
-        menu.filter(m => m.available).map(m => `<div class="card row">
+        filteredMenu().filter(m => m.available).map(m => `<div class="card row">
           <div class="dish-left"><img class="dish-thumb" src="${imgSrc(m.image_url)}" alt="${m.name}" onerror="this.onerror=null;this.src=FALLBACK_IMG" />
           <div><b>${m.name}</b><div class="muted">${m.category} · ₹${m.price}</div></div></div>
           <button class="btn btn-sm" onclick="addToCart('${m.id}')">+ Add</button>
         </div>`).join("");
     } else {
-      const active = orders.filter(o => o.status !== "Paid");
-      app.innerHTML = `<h3>Active Bills & Serving</h3>` + (!active.length ? `<div class="card muted" style="margin-top:8px">All tables settled.</div>` :
+      const active = orders.filter(o => !["Paid","Cancelled"].includes(o.status));
+      app.innerHTML = `<div class="row no-print"><h3>Active Bills</h3><button class="btn btn-sm btn-outline" onclick="window.print()">Print</button></div>` + (!active.length ? `<div class="card muted" style="margin-top:8px">All tables settled.</div>` :
         active.map(o => `<div class="card" style="margin-top:8px"><div class="row"><b>Table ${o.table_no} · ${o.id}</b><span class="status-pill st-${o.status}">${o.status}</span></div>
-        <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div>
-        <input id="waPhone-${o.id}" placeholder="Customer WhatsApp (optional, e.g. 9198...)" style="margin-bottom:8px" />
-        <div class="row"><b>₹${o.total}</b><div class="row">
-          <button class="btn btn-sm btn-outline" onclick="shareOrderById('${o.id}','ROYAL PLAZA BILL')">WA Bill</button>
-          ${o.status==='Ready'?`<button class="btn btn-sm" onclick="updateOrderStatus('${o.id}','Served')">Mark Served</button>`:''}
-          <button class="btn btn-sm btn-gold" onclick="updateOrderStatus('${o.id}','Paid')">Mark Paid</button>
-        </div></div></div>`).join(""));
+          <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div>
+          <input id="waPhone-${o.id}" class="no-print" placeholder="Customer WhatsApp (e.g. 9198...)" style="margin-bottom:8px" />
+          <div class="row"><b>₹${o.total}</b><div class="row no-print">
+            ${o.status==='Placed'?`<button class="btn btn-sm btn-danger" onclick="updateOrderStatus('${o.id}','Cancelled')">Cancel</button>`:''}
+            <button class="btn btn-sm btn-outline" onclick="shareOrderById('${o.id}','BILL')">WA Bill</button>
+            ${o.status==='Ready'?`<button class="btn btn-sm" onclick="updateOrderStatus('${o.id}','Served')">Served</button>`:''}
+            <button class="btn btn-sm btn-gold" onclick="updateOrderStatus('${o.id}','Paid')">Paid</button>
+          </div></div>
+          ${renderPaymentBox(o.total, o.id)}
+        </div>`).join(""));
     }
     return;
   }
@@ -465,13 +618,18 @@ function render() {
     nav.innerHTML = `
       <button class="${tab==='sales'?'active':''}" onclick="tab='sales';render()">Sales</button>
       <button class="${tab==='menu_mgr'?'active':''}" onclick="tab='menu_mgr';render()">Menu</button>
-      <button class="${tab==='pins'?'active':''}" onclick="tab='pins';render()">PINs</button>`;
+      <button class="${tab==='pins'?'active':''}" onclick="tab='pins';render()">PINs & Bill</button>`;
     if (tab === "sales") {
-      const paid = orders.filter(o => o.status === "Paid");
-      const revenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
-      app.innerHTML = `<div class="grid-2"><div class="card kpi"><div class="muted">Total Orders</div><h2>${orders.length}</h2></div><div class="card kpi"><div class="muted">Total Sales</div><h2>₹${revenue}</h2></div></div>
-        <button class="btn" style="width:100%;margin-bottom:12px" onclick="shareDailyReport()">Send Daily Report on WhatsApp</button>
-        <div class="card"><b>Recent Orders (${paid.length} Paid)</b>${orders.slice(0,10).map(o => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)"><div><b>T${o.table_no} · ${o.id}</b><div class="muted">${o.status}</div></div><b>₹${o.total}</b></div>`).join("")}</div>`;
+      const list = getSalesOrders();
+      const paid = list.filter(o => o.status === "Paid");
+      const revenue = paid.reduce((s, o) => s + Number(o.total || 0), 0);
+      app.innerHTML = `<div class="row" style="margin-bottom:8px">
+        <button class="btn btn-sm ${onlyTodaySales?'':'btn-outline'}" onclick="onlyTodaySales=!onlyTodaySales;render()">${onlyTodaySales?'Showing: Today':'Filter: Today'}</button>
+        <button class="btn btn-sm btn-danger" onclick="clearPaidOrders()">Clear Settled</button>
+      </div>
+      <div class="grid-2"><div class="card kpi"><div class="muted">Orders</div><h2>${list.length}</h2></div><div class="card kpi"><div class="muted">Paid Sales</div><h2>₹${revenue}</h2></div></div>
+      <button class="btn" style="width:100%;margin-bottom:12px" onclick="shareDailyReport()">Send Daily Report on WhatsApp</button>
+      <div class="card"><b>Recent Orders (${paid.length} Paid)</b>${list.slice(0,12).map(o => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)"><div><b>T${o.table_no} · ${o.id}</b><div class="muted">${o.status}</div></div><b>₹${o.total}</b></div>`).join("")}</div>`;
     } else if (tab === "menu_mgr") {
       const editing = editingDishId ? menu.find(m => String(m.id) === String(editingDishId)) : null;
       app.innerHTML = `
@@ -479,14 +637,14 @@ function render() {
           <h3>${editing ? "Edit Dish" : "Add New Dish"}</h3>
           <label>Dish Name<input id="dishName" required value="${editing ? editing.name.replace(/"/g,'&quot;') : ''}" placeholder="e.g. Paneer Chilli" /></label>
           <div class="grid-2">
-            <label>Category<input id="dishCat" required value="${editing ? editing.category.replace(/"/g,'&quot;') : 'Starters'}" placeholder="Starters / Main Course" /></label>
-            <label>Price (₹)<input id="dishPrice" type="number" min="1" required value="${editing ? editing.price : ''}" placeholder="240" /></label>
+            <label>Category<input id="dishCat" required value="${editing ? editing.category.replace(/"/g,'&quot;') : 'Starters'}" /></label>
+            <label>Price (₹)<input id="dishPrice" type="number" min="1" required value="${editing ? editing.price : ''}" /></label>
           </div>
           <div class="grid-2">
             <label>Type<select id="dishVeg"><option value="true" ${editing && editing.is_veg ? 'selected' : ''}>Veg</option><option value="false" ${editing && !editing.is_veg ? 'selected' : ''}>Non-Veg</option></select></label>
-            <label>Photo URL (https://...)<input id="dishImg" value="${editing ? (editing.image_url || '').replace(/"/g,'&quot;') : ''}" placeholder="Direct image link" /></label>
+            <label>Photo URL (https://...)<input id="dishImg" value="${editing ? (editing.image_url || '').replace(/"/g,'&quot;') : ''}" /></label>
           </div>
-          <label>Upload Photo (Gallery / Camera)<input id="dishFile" type="file" accept="image/*" /></label>
+          <label>Upload Photo (Auto-compressed)<input id="dishFile" type="file" accept="image/*" /></label>
           <div class="row" style="margin-top:12px">
             <button class="btn" type="submit" style="flex:1">${editing ? "Save Changes" : "+ Add Dish"}</button>
             ${editing ? `<button class="btn btn-outline" type="button" onclick="cancelEditDish()">Cancel</button>` : ''}
@@ -506,9 +664,20 @@ function render() {
           </div>
         </div>`).join("");
     } else {
-      app.innerHTML = `<form class="card" onsubmit="savePins(event)">
+      app.innerHTML = `<form class="card" onsubmit="saveBillingCfg(event)">
+        <h3>Billing & UPI Settings (Live Sync)</h3>
+        <label>Restaurant Name<input id="cfgName" value="${BILL_CFG.name.replace(/"/g,'&quot;')}" required /></label>
+        <label>UPI ID<input id="cfgUpi" value="${BILL_CFG.upi.replace(/"/g,'&quot;')}" placeholder="name@upi" /></label>
+        <div class="grid-2">
+          <label>GST (%)<input id="cfgGst" type="number" min="0" max="28" step="0.5" value="${BILL_CFG.gst}" /></label>
+          <label>Discount (%)<input id="cfgDisc" type="number" min="0" max="100" step="1" value="${BILL_CFG.discount}" /></label>
+        </div>
+        <label>Custom QR Image URL (optional)<input id="cfgQrUrl" value="${(BILL_CFG.qr_url || '').replace(/"/g,'&quot;')}" placeholder="https://..." /></label>
+        <label>Upload Shop QR Photo (optional)<input id="cfgQrFile" type="file" accept="image/*" /></label>
+        <button class="btn" style="width:100%;margin-top:12px" type="submit">Save Billing Config</button>
+      </form>
+      <form class="card" onsubmit="savePins(event)">
         <h3>Change Staff & Owner PINs</h3>
-        <p class="muted" style="margin:4px 0 10px">Save केल्यावर Supabase Realtime वरून सर्व डिव्हाइसवर अपडेट होईल.</p>
         <label>Waiter PIN<input id="pinWaiter" value="${PINS.waiter}" maxlength="8" required /></label>
         <label>Kitchen PIN<input id="pinKitchen" value="${PINS.kitchen}" maxlength="8" required /></label>
         <label>Owner PIN<input id="pinOwner" value="${PINS.owner}" maxlength="8" required /></label>
@@ -521,5 +690,3 @@ initData();
 </script>
 </body>
 </html>
-
-                                                  
