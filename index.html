@@ -159,42 +159,31 @@ async function initData() {
   if (pRes.data && pRes.data.length) {
     pRes.data.forEach(r => { if (r.role && r.pin) PINS[r.role] = String(r.pin); });
   }
-  saveLocal();
-  render();
+  saveLocal(); render();
 
   sb.channel("rp-live")
     .on("postgres_changes", { event: "*", schema: "public", table: "restaurant_orders" }, payload => {
-      if (payload.eventType === "INSERT") {
-        if (!orders.some(o => o.id === payload.new.id)) orders.unshift(payload.new);
-      } else if (payload.eventType === "UPDATE") {
+      if (payload.eventType === "INSERT" && !orders.some(o => o.id === payload.new.id)) orders.unshift(payload.new);
+      else if (payload.eventType === "UPDATE") {
         const i = orders.findIndex(o => o.id === payload.new.id);
         if (i >= 0) orders[i] = payload.new; else orders.unshift(payload.new);
-      } else if (payload.eventType === "DELETE") {
-        orders = orders.filter(o => o.id !== payload.old.id);
-      }
+      } else if (payload.eventType === "DELETE") orders = orders.filter(o => o.id !== payload.old.id);
       saveLocal();
       if (role === "kitchen" && payload.eventType === "INSERT") showToast("New Order: Table " + payload.new.table_no);
       render();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "menu_items" }, payload => {
-      if (payload.eventType === "INSERT") {
-        if (!menu.some(m => String(m.id) === String(payload.new.id))) menu.push(payload.new);
-      } else if (payload.eventType === "UPDATE") {
+      if (payload.eventType === "INSERT" && !menu.some(m => String(m.id) === String(payload.new.id))) menu.push(payload.new);
+      else if (payload.eventType === "UPDATE") {
         const i = menu.findIndex(m => String(m.id) === String(payload.new.id));
         if (i >= 0) menu[i] = payload.new; else menu.push(payload.new);
-      } else if (payload.eventType === "DELETE") {
-        menu = menu.filter(m => String(m.id) !== String(payload.old.id));
-      }
+      } else if (payload.eventType === "DELETE") menu = menu.filter(m => String(m.id) !== String(payload.old.id));
       saveLocal(); render();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "app_pins" }, payload => {
-      if (payload.new && payload.new.role && payload.new.pin) {
-        PINS[payload.new.role] = String(payload.new.pin);
-        saveLocal();
-      }
+      if (payload.new && payload.new.role && payload.new.pin) { PINS[payload.new.role] = String(payload.new.pin); saveLocal(); }
     }).subscribe();
 }
-
 function openLogin() { role = "login"; render(); }
 function switchRole(target) {
   if (target === "customer") { role = "customer"; tab = "menu"; render(); return; }
@@ -243,32 +232,45 @@ async function updateOrderStatus(id, status) {
   if (sb) await sb.from("restaurant_orders").update({ status }).eq("id", id);
   showToast(`Order ${id} -> ${status}`); render();
 }
+async function uploadDishPhoto(file) {
+  if (!file || !sb) return "";
+  const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
+  const filePath = `dish-${Date.now()}-${Math.random().toString(36).slice(2,7)}.${ext}`;
+  const { error } = await sb.storage.from("menu-images").upload(filePath, file, { cacheControl: "3600", upsert: true });
+  if (error) { showToast("Photo upload error: " + error.message); return ""; }
+  const { data } = sb.storage.from("menu-images").getPublicUrl(filePath);
+  return data?.publicUrl || "";
+}
 async function saveDishForm(e) {
   e.preventDefault();
   const name = document.getElementById("dishName").value.trim();
   const category = document.getElementById("dishCat").value.trim() || "Main Course";
   const price = Number(document.getElementById("dishPrice").value);
   const is_veg = document.getElementById("dishVeg").value === "true";
-  const image_url = document.getElementById("dishImg").value.trim();
+  let image_url = document.getElementById("dishImg").value.trim();
+  const fileInput = document.getElementById("dishFile");
   if (!name || isNaN(price) || price <= 0) return showToast("Valid name & price टाक!");
+
+  if (fileInput && fileInput.files && fileInput.files[0]) {
+    showToast("Photo uploading...");
+    const uploadedUrl = await uploadDishPhoto(fileInput.files[0]);
+    if (uploadedUrl) image_url = uploadedUrl;
+  }
 
   if (editingDishId) {
     const idx = menu.findIndex(m => String(m.id) === String(editingDishId));
-    const prev = idx >= 0 ? menu[idx] : { available: true };
-    const updated = { ...prev, id: editingDishId, name, category, price, is_veg, image_url };
+    const updated = { ...(idx >= 0 ? menu[idx] : { available: true }), id: editingDishId, name, category, price, is_veg, image_url };
     if (idx >= 0) menu[idx] = updated;
     saveLocal();
     if (sb) {
       const { error } = await sb.from("menu_items").update({ name, category, price, is_veg, image_url }).eq("id", editingDishId);
       if (error) showToast("DB update error: " + error.message);
     }
-    editingDishId = null;
-    showToast("Dish updated!");
+    editingDishId = null; showToast("Dish updated!");
   } else {
     const id = (crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now());
     const item = { id, name, category, price, is_veg, available: true, image_url };
-    menu.unshift(item);
-    saveLocal();
+    menu.unshift(item); saveLocal();
     if (sb) {
       const { error } = await sb.from("menu_items").insert([item]);
       if (error) showToast("DB insert error: " + error.message);
@@ -277,12 +279,7 @@ async function saveDishForm(e) {
   }
   render();
 }
-function startEditDish(id) {
-  editingDishId = id;
-  tab = "menu_mgr";
-  render();
-  setTimeout(() => document.getElementById("dishForm")?.scrollIntoView({ behavior: "smooth" }), 50);
-}
+function startEditDish(id) { editingDishId = id; tab = "menu_mgr"; render(); setTimeout(() => document.getElementById("dishForm")?.scrollIntoView({ behavior: "smooth" }), 50); }
 function cancelEditDish() { editingDishId = null; render(); }
 async function deleteDish(id) {
   if (!confirm("हा dish कायमचा delete करायचा का?")) return;
@@ -294,8 +291,7 @@ async function deleteDish(id) {
     const { error } = await sb.from("menu_items").delete().eq("id", id);
     if (error) showToast("Delete error: " + error.message);
   }
-  showToast("Dish deleted!");
-  render();
+  showToast("Dish deleted!"); render();
 }
 async function toggleMenuAvail(id) {
   const m = menu.find(x => String(x.id) === String(id));
@@ -310,8 +306,7 @@ async function savePins(e) {
   const k = document.getElementById("pinKitchen").value.trim();
   const o = document.getElementById("pinOwner").value.trim();
   if (w.length < 4 || k.length < 4 || o.length < 4) return showToast("प्रत्येक PIN किमान 4 अंकी हवा!");
-  PINS = { waiter: w, kitchen: k, owner: o };
-  saveLocal();
+  PINS = { waiter: w, kitchen: k, owner: o }; saveLocal();
   if (sb) {
     const rows = [
       { role: "waiter", pin: w, updated_at: new Date().toISOString() },
@@ -330,7 +325,7 @@ function render() {
   if (role === "login") {
     nav.innerHTML = "";
     app.innerHTML = `<div class="card"><h3>Select Role (Royal Plaza)</h3>
-      <p class="muted" style="margin:6px 0 14px">Customer: No PIN | Staff: PIN protected (Owner tab मधून बदलता येतो)</p>
+      <p class="muted" style="margin:6px 0 14px">Customer: No PIN | Staff: PIN protected</p>
       <div class="grid-2">
         <button class="btn" onclick="switchRole('customer')">Customer</button>
         <button class="btn btn-gold" onclick="switchRole('waiter')">Waiter</button>
@@ -354,14 +349,9 @@ function render() {
         ${list.map(m => {
           const inCart = cart.find(c => String(c.id) === String(m.id));
           return `<div class="card row" style="opacity:${m.available?1:0.55}">
-            <div class="dish-left">
-              <img class="dish-thumb" src="${imgSrc(m.image_url)}" alt="${m.name}" onerror="this.onerror=null;this.src=FALLBACK_IMG" />
-              <div>
-                <div><span class="dot ${m.is_veg?'veg':'nonveg'}"></span><b>${m.name}</b></div>
-                <div class="muted">${m.category} ${!m.available?'· Sold Out':''}</div>
-                <div class="price">₹${m.price}</div>
-              </div>
-            </div>
+            <div class="dish-left"><img class="dish-thumb" src="${imgSrc(m.image_url)}" alt="${m.name}" onerror="this.onerror=null;this.src=FALLBACK_IMG" />
+            <div><div><span class="dot ${m.is_veg?'veg':'nonveg'}"></span><b>${m.name}</b></div>
+            <div class="muted">${m.category} ${!m.available?'· Sold Out':''}</div><div class="price">₹${m.price}</div></div></div>
             ${m.available ? (inCart
               ? `<div class="row"><button class="btn btn-sm btn-outline" onclick="changeQty('${m.id}',-1)">-</button><b>${inCart.qty}</b><button class="btn btn-sm" onclick="changeQty('${m.id}',1)">+</button></div>`
               : `<button class="btn btn-sm" onclick="addToCart('${m.id}')">+ Add</button>`) : `<span class="muted">N/A</span>`}
@@ -452,6 +442,7 @@ function render() {
             <label>Type<select id="dishVeg"><option value="true" ${editing && editing.is_veg ? 'selected' : ''}>Veg</option><option value="false" ${editing && !editing.is_veg ? 'selected' : ''}>Non-Veg</option></select></label>
             <label>Photo URL (https://...)<input id="dishImg" value="${editing ? (editing.image_url || '').replace(/"/g,'&quot;') : ''}" placeholder="Direct image link" /></label>
           </div>
+          <label>Upload Photo (Gallery / Camera)<input id="dishFile" type="file" accept="image/*" /></label>
           <div class="row" style="margin-top:12px">
             <button class="btn" type="submit" style="flex:1">${editing ? "Save Changes" : "+ Add Dish"}</button>
             ${editing ? `<button class="btn btn-outline" type="button" onclick="cancelEditDish()">Cancel</button>` : ''}
@@ -459,13 +450,9 @@ function render() {
         </form>
         <h3>Menu Items (${menu.length})</h3>` +
         menu.map(m => `<div class="card row">
-          <div class="dish-left">
-            <img class="dish-thumb" src="${imgSrc(m.image_url)}" alt="${m.name}" onerror="this.onerror=null;this.src=FALLBACK_IMG" />
-            <div>
-              <div><span class="dot ${m.is_veg?'veg':'nonveg'}"></span><b>${m.name}</b></div>
-              <div class="muted">${m.category} · ₹${m.price} ${!m.available?'· Off':''}</div>
-            </div>
-          </div>
+          <div class="dish-left"><img class="dish-thumb" src="${imgSrc(m.image_url)}" alt="${m.name}" onerror="this.onerror=null;this.src=FALLBACK_IMG" />
+          <div><div><span class="dot ${m.is_veg?'veg':'nonveg'}"></span><b>${m.name}</b></div>
+          <div class="muted">${m.category} · ₹${m.price} ${!m.available?'· Off':''}</div></div></div>
           <div class="actions-col">
             <div class="row">
               <button class="btn btn-sm btn-outline" onclick="startEditDish('${m.id}')">Edit</button>
@@ -489,4 +476,4 @@ function render() {
 initData();
 </script>
 </body>
-</html>
+</html> 
