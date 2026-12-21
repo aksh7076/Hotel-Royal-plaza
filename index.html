@@ -1,91 +1,3 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<meta name="theme-color" content="#0f766e" />
-<link rel="manifest" href="manifest.json" />
-<title>Royal Plaza - Restaurant OS</title>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<style>
-  :root {
-    --bg: #f6f4ef; --card: #ffffff; --ink: #1e2923; --muted: #6b7280;
-    --accent: #0f766e; --accent-light: #ccfbf1; --gold: #d97706;
-    --danger: #dc2626; --veg: #16a34a; --nonveg: #dc2626; --border: #e5e7eb; --radius: 14px;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-  body { background: var(--bg); color: var(--ink); padding-bottom: 84px; }
-  header {
-    background: var(--card); padding: 12px 16px; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 20;
-  }
-  .brand { font-weight: 800; font-size: 18px; color: var(--accent); letter-spacing: 0.5px; }
-  .role-badge { font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 99px; background: var(--accent-light); color: var(--accent); cursor: pointer; }
-  main { padding: 14px; max-width: 680px; margin: 0 auto; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.03); }
-  .btn {
-    border: none; border-radius: 10px; padding: 10px 14px; font-weight: 700; font-size: 14px;
-    cursor: pointer; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  }
-  .btn:active { transform: scale(0.98); }
-  .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--ink); }
-  .btn-gold { background: var(--gold); color: #fff; }
-  .btn-danger { background: var(--danger); color: #fff; }
-  .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  input, select {
-    width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
-    font-size: 14px; margin-top: 4px; background: #fff;
-  }
-  label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-top: 8px; }
-  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
-  .veg { background: var(--veg); } .nonveg { background: var(--nonveg); }
-  .cat-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
-  .cat-tab {
-    white-space: nowrap; padding: 6px 14px; border-radius: 99px; border: 1px solid var(--border);
-    background: var(--card); font-size: 13px; font-weight: 600; cursor: pointer;
-  }
-  .cat-tab.active { background: var(--ink); color: #fff; border-color: var(--ink); }
-  .status-pill { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 99px; text-transform: uppercase; }
-  .st-Placed { background: #fef3c7; color: #b45309; }
-  .st-Preparing { background: #dbeafe; color: #1d4ed8; }
-  .st-Ready { background: #dcfce7; color: #15803d; }
-  .st-Served { background: #f3f4f6; color: #374151; }
-  .st-Paid { background: #e5e7eb; color: #6b7280; }
-  nav.bottom-nav {
-    position: fixed; bottom: 0; left: 0; right: 0; background: var(--card);
-    border-top: 1px solid var(--border); display: flex; z-index: 30;
-  }
-  nav.bottom-nav button {
-    flex: 1; padding: 10px 4px; border: none; background: none; font-size: 11px; font-weight: 700;
-    color: var(--muted); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;
-  }
-  nav.bottom-nav button.active { color: var(--accent); }
-  .muted { color: var(--muted); font-size: 12px; }
-  .price { font-weight: 800; color: var(--ink); margin-top: 2px; }
-  .dish-thumb {
-    width: 68px; height: 68px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
-    border: 1px solid var(--border); background: #eef2f0;
-  }
-  .dish-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .toast {
-    position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: var(--ink);
-    color: #fff; padding: 8px 16px; border-radius: 99px; font-size: 13px; font-weight: 600;
-    z-index: 100; display: none; box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-  }
-  .table-box {
-    border: 2px solid var(--border); border-radius: 12px; padding: 14px 8px; text-align: center;
-    background: var(--card); cursor: pointer; font-weight: 700;
-  }
-  .table-box.occupied { border-color: var(--gold); background: #fffbeb; }
-  .table-box.ready { border-color: var(--veg); background: #f0fdf4; }
-  .kpi { text-align: center; padding: 12px; }
-  .kpi h2 { font-size: 22px; color: var(--accent); }
-  .actions-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
-</style>
-</head>
 <body>
 <header>
   <div>
@@ -184,7 +96,105 @@ async function initData() {
       if (payload.new && payload.new.role && payload.new.pin) { PINS[payload.new.role] = String(payload.new.pin); saveLocal(); }
     }).subscribe();
 }
-function openLogin() { role = "login"; render(); }
+  <body>
+<header>
+  <div>
+    <div class="brand">ROYAL PLAZA</div>
+    <div class="muted" id="syncStatus">Connecting...</div>
+  </div>
+  <div class="role-badge" onclick="openLogin()">Role: <span id="roleLabel">Customer</span></div>
+</header>
+<div id="toast" class="toast"></div>
+<main id="app"></main>
+<nav id="bottomNav" class="bottom-nav"></nav>
+
+<script>
+const SUPABASE_URL = "https://ngqeusecclvehoksupwa.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ncWV1c2VjY2x2ZWhva3N1cHdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MjU4ODUsImV4cCI6MjExMzMwMTg4NX0._bdm1A33BomqHNmVe8nhDNHbPP-2oEORQ9GZ1LbxMmE";
+const FALLBACK_IMG = "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" fill="#e6efe9"/><text x="60" y="66" font-size="36" text-anchor="middle">🍽️</text></svg>`);
+
+let PINS = JSON.parse(localStorage.getItem("rp_pins") || "null") || { waiter: "1111", kitchen: "2222", owner: "9999" };
+
+let sb = null;
+try {
+  if (SUPABASE_URL.includes("supabase.co") && SUPABASE_ANON_KEY.length > 40) {
+    sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  }
+} catch (e) { console.warn("Supabase init failed, using local mode."); }
+
+let role = "customer", tab = "menu";
+let tableNo = Number(new URLSearchParams(location.search).get("table")) || 1;
+let selectedCat = "All", cart = [], activeWaiterTable = 1;
+let editingDishId = null;
+
+const DEFAULT_MENU = [
+  { id: "1", name: "Paneer Tikka", category: "Starters", price: 220, is_veg: true, available: true, image_url: "" },
+  { id: "2", name: "Veg Momos", category: "Starters", price: 140, is_veg: true, available: true, image_url: "" },
+  { id: "3", name: "Chicken 65", category: "Starters", price: 220, is_veg: false, available: true, image_url: "" },
+  { id: "4", name: "Dal Makhani", category: "Main Course", price: 180, is_veg: true, available: true, image_url: "" },
+  { id: "5", name: "Butter Chicken", category: "Main Course", price: 320, is_veg: false, available: true, image_url: "" },
+  { id: "6", name: "Chicken Biryani", category: "Main Course", price: 260, is_veg: false, available: true, image_url: "" }
+];
+
+let menu = JSON.parse(localStorage.getItem("rp_menu") || "null") || DEFAULT_MENU;
+let orders = JSON.parse(localStorage.getItem("rp_orders") || "[]");
+
+function saveLocal() {
+  localStorage.setItem("rp_menu", JSON.stringify(menu));
+  localStorage.setItem("rp_orders", JSON.stringify(orders));
+  localStorage.setItem("rp_pins", JSON.stringify(PINS));
+}
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.style.display = "block";
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => t.style.display = "none", 2200);
+}
+function imgSrc(url) {
+  const u = (url || "").trim();
+  return /^https?:\/\//i.test(u) ? u : FALLBACK_IMG;
+}
+
+async function initData() {
+  const st = document.getElementById("syncStatus");
+  if (!sb) { st.textContent = "Demo Mode (Local)"; render(); return; }
+  st.textContent = "Live Sync On";
+  const [mRes, oRes, pRes] = await Promise.all([
+    sb.from("menu_items").select("*").order("category"),
+    sb.from("restaurant_orders").select("*").order("created_at", { ascending: false }),
+    sb.from("app_pins").select("*")
+  ]);
+  if (mRes.data && mRes.data.length) { menu = mRes.data; }
+  if (oRes.data) { orders = oRes.data; }
+  if (pRes.data && pRes.data.length) {
+    pRes.data.forEach(r => { if (r.role && r.pin) PINS[r.role] = String(r.pin); });
+  }
+  saveLocal(); render();
+
+  sb.channel("rp-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "restaurant_orders" }, payload => {
+      if (payload.eventType === "INSERT" && !orders.some(o => o.id === payload.new.id)) orders.unshift(payload.new);
+      else if (payload.eventType === "UPDATE") {
+        const i = orders.findIndex(o => o.id === payload.new.id);
+        if (i >= 0) orders[i] = payload.new; else orders.unshift(payload.new);
+      } else if (payload.eventType === "DELETE") orders = orders.filter(o => o.id !== payload.old.id);
+      saveLocal();
+      if (role === "kitchen" && payload.eventType === "INSERT") showToast("New Order: Table " + payload.new.table_no);
+      render();
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "menu_items" }, payload => {
+      if (payload.eventType === "INSERT" && !menu.some(m => String(m.id) === String(payload.new.id))) menu.push(payload.new);
+      else if (payload.eventType === "UPDATE") {
+        const i = menu.findIndex(m => String(m.id) === String(payload.new.id));
+        if (i >= 0) menu[i] = payload.new; else menu.push(payload.new);
+      } else if (payload.eventType === "DELETE") menu = menu.filter(m => String(m.id) !== String(payload.old.id));
+      saveLocal(); render();
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "app_pins" }, payload => {
+      if (payload.new && payload.new.role && payload.new.pin) { PINS[payload.new.role] = String(payload.new.pin); saveLocal(); }
+    }).subscribe();
+  }
+  function openLogin() { role = "login"; render(); }
 function switchRole(target) {
   if (target === "customer") { role = "customer"; tab = "menu"; render(); return; }
   const pin = prompt(`Enter ${target.toUpperCase()} PIN:`);
@@ -318,6 +328,30 @@ async function savePins(e) {
   }
   showToast("All PINs updated live!");
 }
+function shareWhatsApp(text, phone = "") {
+  const cleanPhone = String(phone || "").replace(/\D/g, "");
+  const url = cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  window.open(url, "_blank");
+}
+function formatOrderText(o, title = "ROYAL PLAZA - ORDER") {
+  const items = (o.items || []).map(i => `• ${i.name} ×${i.qty} = ₹${Number(i.price || 0) * Number(i.qty || 0)}`).join("\n");
+  const noteLine = o.note ? `\nNote: ${o.note}` : "";
+  return `${title}\nTable: #${o.table_no}\nOrder ID: ${o.id}\nStatus: ${o.status}${noteLine}\n\n${items}\n\nTotal: ₹${o.total}`;
+}
+function shareOrderById(id, title) {
+  const o = orders.find(x => String(x.id) === String(id));
+  if (!o) return showToast("Order not found!");
+  const phone = document.getElementById(`waPhone-${id}`)?.value || "";
+  shareWhatsApp(formatOrderText(o, title), phone);
+}
+function shareDailyReport() {
+  const paid = orders.filter(o => o.status === "Paid");
+  const revenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
+  const text = `ROYAL PLAZA - DAILY REPORT\nOrders: ${orders.length}\nPaid: ${paid.length}\nTotal Sales: ₹${revenue}`;
+  shareWhatsApp(text);
+}
 function render() {
   document.getElementById("roleLabel").textContent = role.toUpperCase();
   const app = document.getElementById("app"), nav = document.getElementById("bottomNav");
@@ -371,7 +405,8 @@ function render() {
       const myOrders = orders.filter(o => Number(o.table_no) === Number(tableNo));
       app.innerHTML = `<h3>Live Order Status (Table #${tableNo})</h3>` + (!myOrders.length ? `<div class="card muted" style="margin-top:8px">No orders yet.</div>` :
         myOrders.map(o => `<div class="card" style="margin-top:8px"><div class="row"><b>${o.id}</b><span class="status-pill st-${o.status}">${o.status}</span></div>
-        <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div><b>Total: ₹${o.total}</b></div>`).join(""));
+        <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div>
+        <div class="row"><b>Total: ₹${o.total}</b><button class="btn btn-sm btn-outline" onclick="shareOrderById('${o.id}','ROYAL PLAZA RECEIPT')">WhatsApp Receipt</button></div></div>`).join(""));
     }
     return;
   }
@@ -400,7 +435,12 @@ function render() {
       app.innerHTML = `<h3>Active Bills & Serving</h3>` + (!active.length ? `<div class="card muted" style="margin-top:8px">All tables settled.</div>` :
         active.map(o => `<div class="card" style="margin-top:8px"><div class="row"><b>Table ${o.table_no} · ${o.id}</b><span class="status-pill st-${o.status}">${o.status}</span></div>
         <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div>
-        <div class="row"><b>₹${o.total}</b><div class="row">${o.status==='Ready'?`<button class="btn btn-sm" onclick="updateOrderStatus('${o.id}','Served')">Mark Served</button>`:''}<button class="btn btn-sm btn-gold" onclick="updateOrderStatus('${o.id}','Paid')">Mark Paid</button></div></div></div>`).join(""));
+        <input id="waPhone-${o.id}" placeholder="Customer WhatsApp (optional, e.g. 9198...)" style="margin-bottom:8px" />
+        <div class="row"><b>₹${o.total}</b><div class="row">
+          <button class="btn btn-sm btn-outline" onclick="shareOrderById('${o.id}','ROYAL PLAZA BILL')">WA Bill</button>
+          ${o.status==='Ready'?`<button class="btn btn-sm" onclick="updateOrderStatus('${o.id}','Served')">Mark Served</button>`:''}
+          <button class="btn btn-sm btn-gold" onclick="updateOrderStatus('${o.id}','Paid')">Mark Paid</button>
+        </div></div></div>`).join(""));
     }
     return;
   }
@@ -427,6 +467,7 @@ function render() {
       const paid = orders.filter(o => o.status === "Paid");
       const revenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
       app.innerHTML = `<div class="grid-2"><div class="card kpi"><div class="muted">Total Orders</div><h2>${orders.length}</h2></div><div class="card kpi"><div class="muted">Total Sales</div><h2>₹${revenue}</h2></div></div>
+        <button class="btn" style="width:100%;margin-bottom:12px" onclick="shareDailyReport()">Send Daily Report on WhatsApp</button>
         <div class="card"><b>Recent Orders (${paid.length} Paid)</b>${orders.slice(0,10).map(o => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)"><div><b>T${o.table_no} · ${o.id}</b><div class="muted">${o.status}</div></div><b>₹${o.total}</b></div>`).join("")}</div>`;
     } else if (tab === "menu_mgr") {
       const editing = editingDishId ? menu.find(m => String(m.id) === String(editingDishId)) : null;
@@ -476,4 +517,4 @@ function render() {
 initData();
 </script>
 </body>
-</html> 
+</html>
