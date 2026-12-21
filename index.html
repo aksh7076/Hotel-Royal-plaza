@@ -189,20 +189,29 @@ function calcBill(subtotal) {
 function upiUri(amount, orderId) {
   const upi = (BILL_CFG.upi || "").trim();
   if (!upi) return "";
-  const pn = encodeURIComponent(BILL_CFG.name || "Royal Plaza");
-  const tn = encodeURIComponent(`Order ${orderId}`);
-  return `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${Number(amount)}&cu=INR&tn=${tn}`;
+  const pn = encodeURIComponent((BILL_CFG.name || "Royal Plaza").slice(0, 25));
+  const amt = Math.max(1, Math.round(Number(amount || 0)));
+  return `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${amt}&cu=INR`;
+}
+function copyUpiId() {
+  const upi = (BILL_CFG.upi || "").trim();
+  if (!upi) return showToast("UPI ID set नाही");
+  navigator.clipboard?.writeText(upi).catch(() => {});
+  showToast("UPI ID copied: " + upi);
 }
 function renderPaymentBox(amount, orderId) {
   const uri = upiUri(amount, orderId);
   const qrImg = BILL_CFG.qr_url
     ? imgSrc(BILL_CFG.qr_url)
-    : (uri ? `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(uri)}` : "");
+    : (uri ? `https://quickchart.io/qr?size=180x180&text=${encodeURIComponent(uri)}` : "");
   if (!qrImg && !uri) return "";
   return `<div class="qr-box">
     <div class="muted">Pay ₹${amount} · UPI: <b>${BILL_CFG.upi || "QR"}</b></div>
-    ${qrImg ? `<img src="${qrImg}" alt="Payment QR" onerror="this.style.display='none'" />` : ""}
-    ${uri ? `<a class="btn btn-sm btn-gold" href="${uri}">Open UPI App</a>` : ""}
+    ${qrImg ? `<img src="${qrImg}" alt="Payment QR" loading="lazy" onerror="this.style.display='none'" />` : ""}
+    <div class="row" style="justify-content:center;margin-top:6px">
+      ${uri ? `<a class="btn btn-sm btn-gold" href="${uri}" rel="noopener">Open UPI App</a>` : ""}
+      ${BILL_CFG.upi ? `<button class="btn btn-sm btn-outline" type="button" onclick="copyUpiId()">Copy UPI</button>` : ""}
+    </div>
   </div>`;
 }
 
@@ -667,7 +676,7 @@ function filteredMenu() {
       app.innerHTML = `<form class="card" onsubmit="saveBillingCfg(event)">
         <h3>Billing & UPI Settings (Live Sync)</h3>
         <label>Restaurant Name<input id="cfgName" value="${BILL_CFG.name.replace(/"/g,'&quot;')}" required /></label>
-        <label>UPI ID<input id="cfgUpi" value="${BILL_CFG.upi.replace(/"/g,'&quot;')}" placeholder="name@upi" /></label>
+        <label>UPI ID<input id="cfgUpi" value="${BILL_CFG.upi.replace(/"/g,'&quot;')}" placeholder="name@ybl" /></label>
         <div class="grid-2">
           <label>GST (%)<input id="cfgGst" type="number" min="0" max="28" step="0.5" value="${BILL_CFG.gst}" /></label>
           <label>Discount (%)<input id="cfgDisc" type="number" min="0" max="100" step="1" value="${BILL_CFG.discount}" /></label>
