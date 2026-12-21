@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="theme-color" content="#0f766e" />
+<link rel="manifest" href="manifest.json" />
+<title>Royal Plaza - Restaurant OS</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #ffffff; --ink: #1e2923; --muted: #6b7280;
+    --accent: #0f766e; --accent-light: #ccfbf1; --gold: #d97706;
+    --danger: #dc2626; --veg: #16a34a; --nonveg: #dc2626; --border: #e5e7eb; --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+  body { background: var(--bg); color: var(--ink); padding-bottom: 84px; }
+  header {
+    background: var(--card); padding: 12px 16px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 20;
+  }
+  .brand { font-weight: 800; font-size: 18px; color: var(--accent); letter-spacing: 0.5px; }
+  .role-badge { font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 99px; background: var(--accent-light); color: var(--accent); cursor: pointer; }
+  main { padding: 14px; max-width: 680px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.03); }
+  .btn {
+    border: none; border-radius: 10px; padding: 10px 14px; font-weight: 700; font-size: 14px;
+    cursor: pointer; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--ink); }
+  .btn-gold { background: var(--gold); color: #fff; }
+  .btn-danger { background: var(--danger); color: #fff; }
+  .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  input, select {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    font-size: 14px; margin-top: 4px; background: #fff;
+  }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+  .veg { background: var(--veg); } .nonveg { background: var(--nonveg); }
+  .cat-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
+  .cat-tab {
+    white-space: nowrap; padding: 6px 14px; border-radius: 99px; border: 1px solid var(--border);
+    background: var(--card); font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .cat-tab.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .status-pill { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 99px; text-transform: uppercase; }
+  .st-Placed { background: #fef3c7; color: #b45309; }
+  .st-Preparing { background: #dbeafe; color: #1d4ed8; }
+  .st-Ready { background: #dcfce7; color: #15803d; }
+  .st-Served { background: #f3f4f6; color: #374151; }
+  .st-Paid { background: #e5e7eb; color: #6b7280; }
+  nav.bottom-nav {
+    position: fixed; bottom: 0; left: 0; right: 0; background: var(--card);
+    border-top: 1px solid var(--border); display: flex; z-index: 30;
+  }
+  nav.bottom-nav button {
+    flex: 1; padding: 10px 4px; border: none; background: none; font-size: 11px; font-weight: 700;
+    color: var(--muted); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  }
+  nav.bottom-nav button.active { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 12px; }
+  .price { font-weight: 800; color: var(--ink); }
+  .toast {
+    position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: var(--ink);
+    color: #fff; padding: 8px 16px; border-radius: 99px; font-size: 13px; font-weight: 600;
+    z-index: 100; display: none; box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+  }
+  .table-box {
+    border: 2px solid var(--border); border-radius: 12px; padding: 14px 8px; text-align: center;
+    background: var(--card); cursor: pointer; font-weight: 700;
+  }
+  .table-box.occupied { border-color: var(--gold); background: #fffbeb; }
+  .table-box.ready { border-color: var(--veg); background: #f0fdf4; }
+  .kpi { text-align: center; padding: 12px; }
+  .kpi h2 { font-size: 22px; color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">ROYAL PLAZA</div>
+    <div class="muted" id="syncStatus">Connecting...</div>
+  </div>
+  <div class="role-badge" onclick="openLogin()">Role: <span id="roleLabel">Customer</span></div>
+</header>
+<div id="toast" class="toast"></div>
+<main id="app"></main>
+<nav id="bottomNav" class="bottom-nav"></nav>
+
+<script>
+const SUPABASE_URL = "https://ngqeusecclvehoksupwa.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ncWV1c2VjY2x2ZWhva3N1cHdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MjU4ODUsImV4cCI6MjExMzMwMTg4NX0._bdm1A33BomqHNmVe8nhDNHbPP-2oEORQ9GZ1LbxMmE";
+const PINS = { waiter: "1111", kitchen: "2222", owner: "9999" };
+
+let sb = null;
+try {
+  if (SUPABASE_URL.includes("supabase.co") && SUPABASE_ANON_KEY.length > 40) {
+    sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  }
+} catch (e) { console.warn("Supabase init failed, using local mode."); }
+
+let role = "customer", tab = "menu";
+let tableNo = Number(new URLSearchParams(location.search).get("table")) || 1;
+let selectedCat = "All", cart = [], activeWaiterTable = 1;
+
+const DEFAULT_MENU = [
+  { id: "1", name: "Paneer Tikka", category: "Starters", price: 220, is_veg: true, available: true },
+  { id: "2", name: "Veg Momos", category: "Starters", price: 140, is_veg: true, available: true },
+  { id: "3", name: "Chicken 65", category: "Starters", price: 220, is_veg: false, available: true },
+  { id: "4", name: "Dal Makhani", category: "Main Course", price: 180, is_veg: true, available: true },
+  { id: "5", name: "Butter Chicken", category: "Main Course", price: 320, is_veg: false, available: true },
+  { id: "6", name: "Chicken Biryani", category: "Main Course", price: 260, is_veg: false, available: true }
+];
+
+let menu = JSON.parse(localStorage.getItem("rp_menu") || "null") || DEFAULT_MENU;
+let orders = JSON.parse(localStorage.getItem("rp_orders") || "[]");
+
+function saveLocal() {
+  localStorage.setItem("rp_menu", JSON.stringify(menu));
+  localStorage.setItem("rp_orders", JSON.stringify(orders));
+}
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.style.display = "block";
+  setTimeout(() => t.style.display = "none", 2200);
+}
+async function initData() {
+  const st = document.getElementById("syncStatus");
+  if (!sb) { st.textContent = "Demo Mode (Local)"; render(); return; }
+  st.textContent = "Live Sync On";
+  const [mRes, oRes] = await Promise.all([
+    sb.from("menu_items").select("*").order("category"),
+    sb.from("restaurant_orders").select("*").order("created_at", { ascending: false })
+  ]);
+  if (mRes.data && mRes.data.length) { menu = mRes.data; saveLocal(); }
+  if (oRes.data) { orders = oRes.data; saveLocal(); }
+  render();
+  sb.channel("rp-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "restaurant_orders" }, payload => {
+      if (payload.eventType === "INSERT") orders.unshift(payload.new);
+      if (payload.eventType === "UPDATE") {
+        const i = orders.findIndex(o => o.id === payload.new.id);
+        if (i >= 0) orders[i] = payload.new; else orders.unshift(payload.new);
+      }
+      saveLocal();
+      if (role === "kitchen" && payload.eventType === "INSERT") showToast("New Order: Table " + payload.new.table_no);
+      render();
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "menu_items" }, payload => {
+      if (payload.eventType === "UPDATE") {
+        const i = menu.findIndex(m => m.id === payload.new.id);
+        if (i >= 0) menu[i] = payload.new;
+      } else if (payload.eventType === "INSERT") menu.push(payload.new);
+      saveLocal(); render();
+    }).subscribe();
+}
+function openLogin() { role = "login"; render(); }
+function switchRole(target) {
+  if (target === "customer") { role = "customer"; tab = "menu"; render(); return; }
+  const pin = prompt(`Enter ${target.toUpperCase()} PIN:`);
+  if (pin === PINS[target]) {
+    role = target;
+    tab = target === "waiter" ? "tables" : target === "kitchen" ? "kot" : "sales";
+    showToast(`Welcome ${target.toUpperCase()}`); render();
+  } else if (pin !== null) alert("Wrong PIN!");
+}
+function addToCart(id) {
+  const item = menu.find(m => m.id == id);
+  if (!item || !item.available) return;
+  const ex = cart.find(c => c.id == id);
+  if (ex) ex.qty++; else cart.push({ id: item.id, name: item.name, price: Number(item.price), qty: 1 });
+  showToast(item.name + " added"); render();
+}
+function changeQty(id, delta) {
+  const ex = cart.find(c => c.id == id);
+  if (!ex) return;
+  ex.qty += delta;
+  if (ex.qty <= 0) cart = cart.filter(c => c.id != id);
+  render();
+}
+async function placeOrder(forTable) {
+  if (!cart.length) return showToast("Cart is empty!");
+  const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const newOrder = {
+    id: "ORD-" + Date.now().toString().slice(-5), table_no: Number(forTable),
+    items: [...cart], total, status: "Placed",
+    note: document.getElementById("orderNote")?.value || "", created_at: new Date().toISOString()
+  };
+  orders.unshift(newOrder); cart = []; saveLocal();
+  if (sb) await sb.from("restaurant_orders").insert([newOrder]);
+  showToast(`Order placed for Table ${forTable}!`);
+  if (role === "customer") tab = "status";
+  render();
+}
+async function updateOrderStatus(id, status) {
+  const o = orders.find(x => x.id === id);
+  if (!o) return;
+  o.status = status; saveLocal();
+  if (sb) await sb.from("restaurant_orders").update({ status }).eq("id", id);
+  showToast(`Order ${id} -> ${status}`); render();
+}
+async function updateMenuPrice(id, newPrice) {
+  const m = menu.find(x => x.id == id);
+  if (!m) return;
+  m.price = Number(newPrice); saveLocal();
+  if (sb) await sb.from("menu_items").update({ price: m.price }).eq("id", id);
+  showToast("Price updated live!"); render();
+}
+async function toggleMenuAvail(id) {
+  const m = menu.find(x => x.id == id);
+  if (!m) return;
+  m.available = !m.available; saveLocal();
+  if (sb) await sb.from("menu_items").update({ available: m.available }).eq("id", id);
+  render();
+}
+function render() {
+  document.getElementById("roleLabel").textContent = role.toUpperCase();
+  const app = document.getElementById("app"), nav = document.getElementById("bottomNav");
+
+  if (role === "login") {
+    nav.innerHTML = "";
+    app.innerHTML = `<div class="card"><h3>Select Role (Royal Plaza)</h3>
+      <p class="muted" style="margin:6px 0 14px">Customer: No PIN | Waiter: 1111 | Kitchen: 2222 | Owner: 9999</p>
+      <div class="grid-2">
+        <button class="btn" onclick="switchRole('customer')">Customer</button>
+        <button class="btn btn-gold" onclick="switchRole('waiter')">Waiter</button>
+        <button class="btn btn-outline" onclick="switchRole('kitchen')">Kitchen</button>
+        <button class="btn btn-danger" onclick="switchRole('owner')">Owner</button>
+      </div></div>`;
+    return;
+  }
+
+  if (role === "customer") {
+    const cartCount = cart.reduce((s, c) => s + c.qty, 0);
+    nav.innerHTML = `
+      <button class="${tab==='menu'?'active':''}" onclick="tab='menu';render()">Menu</button>
+      <button class="${tab==='cart'?'active':''}" onclick="tab='cart';render()">Order (${cartCount})</button>
+      <button class="${tab==='status'?'active':''}" onclick="tab='status';render()">Status</button>`;
+    if (tab === "menu") {
+      const cats = ["All", ...new Set(menu.map(m => m.category))];
+      const list = menu.filter(m => selectedCat === "All" || m.category === selectedCat);
+      app.innerHTML = `<div class="row" style="margin-bottom:10px"><b>Table #${tableNo}</b><span class="muted">Zero Commission Direct Order</span></div>
+        <div class="cat-tabs">${cats.map(c => `<button class="cat-tab ${selectedCat===c?'active':''}" onclick="selectedCat='${c}';render()">${c}</button>`).join("")}</div>
+        ${list.map(m => {
+          const inCart = cart.find(c => c.id == m.id);
+          return `<div class="card row" style="opacity:${m.available?1:0.5}">
+            <div><div><span class="dot ${m.is_veg?'veg':'nonveg'}"></span><b>${m.name}</b></div>
+            <div class="muted">${m.category} ${!m.available?'· Sold Out':''}</div><div class="price">₹${m.price}</div></div>
+            ${m.available ? (inCart
+              ? `<div class="row"><button class="btn btn-sm btn-outline" onclick="changeQty('${m.id}',-1)">-</button><b>${inCart.qty}</b><button class="btn btn-sm" onclick="changeQty('${m.id}',1)">+</button></div>`
+              : `<button class="btn btn-sm" onclick="addToCart('${m.id}')">+ Add</button>`) : `<span class="muted">N/A</span>`}
+          </div>`;
+        }).join("")}`;
+    } else if (tab === "cart") {
+      const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
+      app.innerHTML = `<div class="card"><h3>Your Order (Table #${tableNo})</h3>${!cart.length ? `<p class="muted" style="margin-top:8px">Cart empty.</p>` : `
+        ${cart.map(c => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)">
+          <div><b>${c.name}</b><div class="muted">₹${c.price} × ${c.qty}</div></div>
+          <div class="row"><button class="btn btn-sm btn-outline" onclick="changeQty('${c.id}',-1)">-</button><b>₹${c.price*c.qty}</b><button class="btn btn-sm" onclick="changeQty('${c.id}',1)">+</button></div>
+        </div>`).join("")}
+        <input id="orderNote" placeholder="Cooking note..." style="margin-top:10px" />
+        <div class="row" style="margin:12px 0"><b>Total</b><b style="font-size:18px">₹${total}</b></div>
+        <button class="btn" style="width:100%" onclick="placeOrder(${tableNo})">Place Direct Order</button>`}</div>`;
+    } else {
+      const myOrders = orders.filter(o => Number(o.table_no) === Number(tableNo));
+      app.innerHTML = `<h3>Live Order Status (Table #${tableNo})</h3>` + (!myOrders.length ? `<div class="card muted" style="margin-top:8px">No orders yet.</div>` :
+        myOrders.map(o => `<div class="card" style="margin-top:8px"><div class="row"><b>${o.id}</b><span class="status-pill st-${o.status}">${o.status}</span></div>
+        <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div><b>Total: ₹${o.total}</b></div>`).join(""));
+    }
+    return;
+  }
+
+  if (role === "waiter") {
+    nav.innerHTML = `
+      <button class="${tab==='tables'?'active':''}" onclick="tab='tables';render()">Tables</button>
+      <button class="${tab==='worder'?'active':''}" onclick="tab='worder';render()">Order</button>
+      <button class="${tab==='bill'?'active':''}" onclick="tab='bill';render()">Bill</button>`;
+    if (tab === "tables") {
+      app.innerHTML = `<h3>Tables Overview</h3><div class="grid-3" style="margin-top:10px">` + [1,2,3,4,5,6,7,8,9].map(t => {
+        const active = orders.filter(o => Number(o.table_no) === t && o.status !== "Paid");
+        const hasReady = active.some(o => o.status === "Ready");
+        const cls = hasReady ? "ready" : active.length ? "occupied" : "";
+        return `<div class="table-box ${cls}" onclick="activeWaiterTable=${t};tab='${active.length?'bill':'worder'}';render()">Table ${t}<div class="muted">${hasReady?'READY!':active.length?active.length+' order':'Free'}</div></div>`;
+      }).join("") + `</div>`;
+    } else if (tab === "worder") {
+      app.innerHTML = `<div class="row" style="margin-bottom:8px"><h3>Take Order: Table ${activeWaiterTable}</h3><button class="btn btn-sm" onclick="placeOrder(${activeWaiterTable})">Send (${cart.reduce((s,c)=>s+c.qty,0)})</button></div>` +
+        menu.filter(m => m.available).map(m => `<div class="card row"><div><b>${m.name}</b><div class="muted">₹${m.price}</div></div><button class="btn btn-sm" onclick="addToCart('${m.id}')">+ Add</button></div>`).join("");
+    } else {
+      const active = orders.filter(o => o.status !== "Paid");
+      app.innerHTML = `<h3>Active Bills & Serving</h3>` + (!active.length ? `<div class="card muted" style="margin-top:8px">All tables settled.</div>` :
+        active.map(o => `<div class="card" style="margin-top:8px"><div class="row"><b>Table ${o.table_no} · ${o.id}</b><span class="status-pill st-${o.status}">${o.status}</span></div>
+        <div class="muted" style="margin:6px 0">${(o.items||[]).map(i => `${i.name} ×${i.qty}`).join(", ")}</div>
+        <div class="row"><b>₹${o.total}</b><div class="row">${o.status==='Ready'?`<button class="btn btn-sm" onclick="updateOrderStatus('${o.id}','Served')">Mark Served</button>`:''}<button class="btn btn-sm btn-gold" onclick="updateOrderStatus('${o.id}','Paid')">Mark Paid</button></div></div></div>`).join(""));
+    }
+    return;
+  }
+
+  if (role === "kitchen") {
+    nav.innerHTML = `<button class="active">Live Kitchen KOT Queue</button>`;
+    const kot = orders.filter(o => ["Placed", "Preparing"].includes(o.status));
+    app.innerHTML = `<h3>Kitchen Display (${kot.length} Pending)</h3>` + (!kot.length ? `<div class="card muted" style="margin-top:8px">No pending orders.</div>` :
+      kot.map(o => `<div class="card" style="margin-top:8px;border-left:5px solid ${o.status==='Placed'?'var(--gold)':'var(--accent)'}">
+        <div class="row"><b>TABLE ${o.table_no}</b><span class="status-pill st-${o.status}">${o.status}</span></div>
+        <ul style="margin:10px 0 10px 18px">${(o.items||[]).map(i => `<li><b>${i.qty}×</b> ${i.name}</li>`).join("")}</ul>
+        ${o.note ? `<div class="muted" style="margin-bottom:8px">Note: ${o.note}</div>`:''}
+        <div class="row">${o.status==='Placed'?`<button class="btn btn-sm btn-gold" onclick="updateOrderStatus('${o.id}','Preparing')">Start Preparing</button>`:''}<button class="btn btn-sm" onclick="updateOrderStatus('${o.id}','Ready')">Mark Ready</button></div>
+      </div>`).join(""));
+    return;
+  }
+
+  if (role === "owner") {
+    nav.innerHTML = `
+      <button class="${tab==='sales'?'active':''}" onclick="tab='sales';render()">Sales</button>
+      <button class="${tab==='menu_mgr'?'active':''}" onclick="tab='menu_mgr';render()">Menu Rates</button>`;
+    if (tab === "sales") {
+      const paid = orders.filter(o => o.status === "Paid");
+      const revenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
+      app.innerHTML = `<div class="grid-2"><div class="card kpi"><div class="muted">Total Orders</div><h2>${orders.length}</h2></div><div class="card kpi"><div class="muted">Total Sales</div><h2>₹${revenue}</h2></div></div>
+        <div class="card"><b>Recent Orders (${paid.length} Paid)</b>${orders.slice(0,10).map(o => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)"><div><b>T${o.table_no} · ${o.id}</b><div class="muted">${o.status}</div></div><b>₹${o.total}</b></div>`).join("")}</div>`;
+    } else {
+      app.innerHTML = `<h3>Instant Menu & Rate Manager</h3>` + menu.map(m => `<div class="card row">
+        <div><b>${m.name}</b><div class="muted">${m.category}</div></div>
+        <div class="row"><input type="number" value="${m.price}" style="width:80px;margin:0;padding:6px" onchange="updateMenuPrice('${m.id}', this.value)" />
+        <button class="btn btn-sm ${m.available?'btn-outline':'btn-danger'}" onclick="toggleMenuAvail('${m.id}')">${m.available?'On':'Off'}</button></div>
+      </div>`).join("");
+    }
+  }
+}
+initData();
+</script>
+</body>
+</html>
