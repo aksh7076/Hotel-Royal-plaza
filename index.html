@@ -39,6 +39,7 @@
     width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
     font-size: 14px; margin-top: 4px; background: #fff;
   }
+  label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-top: 8px; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
   .veg { background: var(--veg); } .nonveg { background: var(--nonveg); }
   .cat-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
@@ -63,7 +64,12 @@
   }
   nav.bottom-nav button.active { color: var(--accent); }
   .muted { color: var(--muted); font-size: 12px; }
-  .price { font-weight: 800; color: var(--ink); }
+  .price { font-weight: 800; color: var(--ink); margin-top: 2px; }
+  .dish-thumb {
+    width: 68px; height: 68px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
+    border: 1px solid var(--border); background: #eef2f0;
+  }
+  .dish-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .toast {
     position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: var(--ink);
     color: #fff; padding: 8px 16px; border-radius: 99px; font-size: 13px; font-weight: 600;
@@ -77,6 +83,7 @@
   .table-box.ready { border-color: var(--veg); background: #f0fdf4; }
   .kpi { text-align: center; padding: 12px; }
   .kpi h2 { font-size: 22px; color: var(--accent); }
+  .actions-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 </style>
 </head>
 <body>
@@ -94,7 +101,9 @@
 <script>
 const SUPABASE_URL = "https://ngqeusecclvehoksupwa.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ncWV1c2VjY2x2ZWhva3N1cHdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MjU4ODUsImV4cCI6MjExMzMwMTg4NX0._bdm1A33BomqHNmVe8nhDNHbPP-2oEORQ9GZ1LbxMmE";
-const PINS = { waiter: "1111", kitchen: "2222", owner: "9999" };
+const FALLBACK_IMG = "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" fill="#e6efe9"/><text x="60" y="66" font-size="36" text-anchor="middle">🍽️</text></svg>`);
+
+let PINS = JSON.parse(localStorage.getItem("rp_pins") || "null") || { waiter: "1111", kitchen: "2222", owner: "9999" };
 
 let sb = null;
 try {
@@ -106,14 +115,15 @@ try {
 let role = "customer", tab = "menu";
 let tableNo = Number(new URLSearchParams(location.search).get("table")) || 1;
 let selectedCat = "All", cart = [], activeWaiterTable = 1;
+let editingDishId = null;
 
 const DEFAULT_MENU = [
-  { id: "1", name: "Paneer Tikka", category: "Starters", price: 220, is_veg: true, available: true },
-  { id: "2", name: "Veg Momos", category: "Starters", price: 140, is_veg: true, available: true },
-  { id: "3", name: "Chicken 65", category: "Starters", price: 220, is_veg: false, available: true },
-  { id: "4", name: "Dal Makhani", category: "Main Course", price: 180, is_veg: true, available: true },
-  { id: "5", name: "Butter Chicken", category: "Main Course", price: 320, is_veg: false, available: true },
-  { id: "6", name: "Chicken Biryani", category: "Main Course", price: 260, is_veg: false, available: true }
+  { id: "1", name: "Paneer Tikka", category: "Starters", price: 220, is_veg: true, available: true, image_url: "" },
+  { id: "2", name: "Veg Momos", category: "Starters", price: 140, is_veg: true, available: true, image_url: "" },
+  { id: "3", name: "Chicken 65", category: "Starters", price: 220, is_veg: false, available: true, image_url: "" },
+  { id: "4", name: "Dal Makhani", category: "Main Course", price: 180, is_veg: true, available: true, image_url: "" },
+  { id: "5", name: "Butter Chicken", category: "Main Course", price: 320, is_veg: false, available: true, image_url: "" },
+  { id: "6", name: "Chicken Biryani", category: "Main Course", price: 260, is_veg: false, available: true, image_url: "" }
 ];
 
 let menu = JSON.parse(localStorage.getItem("rp_menu") || "null") || DEFAULT_MENU;
@@ -122,42 +132,69 @@ let orders = JSON.parse(localStorage.getItem("rp_orders") || "[]");
 function saveLocal() {
   localStorage.setItem("rp_menu", JSON.stringify(menu));
   localStorage.setItem("rp_orders", JSON.stringify(orders));
+  localStorage.setItem("rp_pins", JSON.stringify(PINS));
 }
 function showToast(msg) {
   const t = document.getElementById("toast");
   t.textContent = msg; t.style.display = "block";
-  setTimeout(() => t.style.display = "none", 2200);
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => t.style.display = "none", 2200);
 }
+function imgSrc(url) {
+  const u = (url || "").trim();
+  return /^https?:\/\//i.test(u) ? u : FALLBACK_IMG;
+}
+
 async function initData() {
   const st = document.getElementById("syncStatus");
   if (!sb) { st.textContent = "Demo Mode (Local)"; render(); return; }
   st.textContent = "Live Sync On";
-  const [mRes, oRes] = await Promise.all([
+  const [mRes, oRes, pRes] = await Promise.all([
     sb.from("menu_items").select("*").order("category"),
-    sb.from("restaurant_orders").select("*").order("created_at", { ascending: false })
+    sb.from("restaurant_orders").select("*").order("created_at", { ascending: false }),
+    sb.from("app_pins").select("*")
   ]);
-  if (mRes.data && mRes.data.length) { menu = mRes.data; saveLocal(); }
-  if (oRes.data) { orders = oRes.data; saveLocal(); }
+  if (mRes.data && mRes.data.length) { menu = mRes.data; }
+  if (oRes.data) { orders = oRes.data; }
+  if (pRes.data && pRes.data.length) {
+    pRes.data.forEach(r => { if (r.role && r.pin) PINS[r.role] = String(r.pin); });
+  }
+  saveLocal();
   render();
+
   sb.channel("rp-live")
     .on("postgres_changes", { event: "*", schema: "public", table: "restaurant_orders" }, payload => {
-      if (payload.eventType === "INSERT") orders.unshift(payload.new);
-      if (payload.eventType === "UPDATE") {
+      if (payload.eventType === "INSERT") {
+        if (!orders.some(o => o.id === payload.new.id)) orders.unshift(payload.new);
+      } else if (payload.eventType === "UPDATE") {
         const i = orders.findIndex(o => o.id === payload.new.id);
         if (i >= 0) orders[i] = payload.new; else orders.unshift(payload.new);
+      } else if (payload.eventType === "DELETE") {
+        orders = orders.filter(o => o.id !== payload.old.id);
       }
       saveLocal();
       if (role === "kitchen" && payload.eventType === "INSERT") showToast("New Order: Table " + payload.new.table_no);
       render();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "menu_items" }, payload => {
-      if (payload.eventType === "UPDATE") {
-        const i = menu.findIndex(m => m.id === payload.new.id);
-        if (i >= 0) menu[i] = payload.new;
-      } else if (payload.eventType === "INSERT") menu.push(payload.new);
+      if (payload.eventType === "INSERT") {
+        if (!menu.some(m => String(m.id) === String(payload.new.id))) menu.push(payload.new);
+      } else if (payload.eventType === "UPDATE") {
+        const i = menu.findIndex(m => String(m.id) === String(payload.new.id));
+        if (i >= 0) menu[i] = payload.new; else menu.push(payload.new);
+      } else if (payload.eventType === "DELETE") {
+        menu = menu.filter(m => String(m.id) !== String(payload.old.id));
+      }
       saveLocal(); render();
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "app_pins" }, payload => {
+      if (payload.new && payload.new.role && payload.new.pin) {
+        PINS[payload.new.role] = String(payload.new.pin);
+        saveLocal();
+      }
     }).subscribe();
 }
+
 function openLogin() { role = "login"; render(); }
 function switchRole(target) {
   if (target === "customer") { role = "customer"; tab = "menu"; render(); return; }
@@ -169,17 +206,17 @@ function switchRole(target) {
   } else if (pin !== null) alert("Wrong PIN!");
 }
 function addToCart(id) {
-  const item = menu.find(m => m.id == id);
+  const item = menu.find(m => String(m.id) === String(id));
   if (!item || !item.available) return;
-  const ex = cart.find(c => c.id == id);
+  const ex = cart.find(c => String(c.id) === String(id));
   if (ex) ex.qty++; else cart.push({ id: item.id, name: item.name, price: Number(item.price), qty: 1 });
   showToast(item.name + " added"); render();
 }
 function changeQty(id, delta) {
-  const ex = cart.find(c => c.id == id);
+  const ex = cart.find(c => String(c.id) === String(id));
   if (!ex) return;
   ex.qty += delta;
-  if (ex.qty <= 0) cart = cart.filter(c => c.id != id);
+  if (ex.qty <= 0) cart = cart.filter(c => String(c.id) !== String(id));
   render();
 }
 async function placeOrder(forTable) {
@@ -191,7 +228,10 @@ async function placeOrder(forTable) {
     note: document.getElementById("orderNote")?.value || "", created_at: new Date().toISOString()
   };
   orders.unshift(newOrder); cart = []; saveLocal();
-  if (sb) await sb.from("restaurant_orders").insert([newOrder]);
+  if (sb) {
+    const { error } = await sb.from("restaurant_orders").insert([newOrder]);
+    if (error) showToast("Sync error: " + error.message);
+  }
   showToast(`Order placed for Table ${forTable}!`);
   if (role === "customer") tab = "status";
   render();
@@ -203,19 +243,85 @@ async function updateOrderStatus(id, status) {
   if (sb) await sb.from("restaurant_orders").update({ status }).eq("id", id);
   showToast(`Order ${id} -> ${status}`); render();
 }
-async function updateMenuPrice(id, newPrice) {
-  const m = menu.find(x => x.id == id);
-  if (!m) return;
-  m.price = Number(newPrice); saveLocal();
-  if (sb) await sb.from("menu_items").update({ price: m.price }).eq("id", id);
-  showToast("Price updated live!"); render();
+async function saveDishForm(e) {
+  e.preventDefault();
+  const name = document.getElementById("dishName").value.trim();
+  const category = document.getElementById("dishCat").value.trim() || "Main Course";
+  const price = Number(document.getElementById("dishPrice").value);
+  const is_veg = document.getElementById("dishVeg").value === "true";
+  const image_url = document.getElementById("dishImg").value.trim();
+  if (!name || isNaN(price) || price <= 0) return showToast("Valid name & price टाक!");
+
+  if (editingDishId) {
+    const idx = menu.findIndex(m => String(m.id) === String(editingDishId));
+    const prev = idx >= 0 ? menu[idx] : { available: true };
+    const updated = { ...prev, id: editingDishId, name, category, price, is_veg, image_url };
+    if (idx >= 0) menu[idx] = updated;
+    saveLocal();
+    if (sb) {
+      const { error } = await sb.from("menu_items").update({ name, category, price, is_veg, image_url }).eq("id", editingDishId);
+      if (error) showToast("DB update error: " + error.message);
+    }
+    editingDishId = null;
+    showToast("Dish updated!");
+  } else {
+    const id = (crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now());
+    const item = { id, name, category, price, is_veg, available: true, image_url };
+    menu.unshift(item);
+    saveLocal();
+    if (sb) {
+      const { error } = await sb.from("menu_items").insert([item]);
+      if (error) showToast("DB insert error: " + error.message);
+    }
+    showToast("New dish added!");
+  }
+  render();
+}
+function startEditDish(id) {
+  editingDishId = id;
+  tab = "menu_mgr";
+  render();
+  setTimeout(() => document.getElementById("dishForm")?.scrollIntoView({ behavior: "smooth" }), 50);
+}
+function cancelEditDish() { editingDishId = null; render(); }
+async function deleteDish(id) {
+  if (!confirm("हा dish कायमचा delete करायचा का?")) return;
+  menu = menu.filter(m => String(m.id) !== String(id));
+  cart = cart.filter(c => String(c.id) !== String(id));
+  if (String(editingDishId) === String(id)) editingDishId = null;
+  saveLocal();
+  if (sb) {
+    const { error } = await sb.from("menu_items").delete().eq("id", id);
+    if (error) showToast("Delete error: " + error.message);
+  }
+  showToast("Dish deleted!");
+  render();
 }
 async function toggleMenuAvail(id) {
-  const m = menu.find(x => x.id == id);
+  const m = menu.find(x => String(x.id) === String(id));
   if (!m) return;
   m.available = !m.available; saveLocal();
   if (sb) await sb.from("menu_items").update({ available: m.available }).eq("id", id);
   render();
+}
+async function savePins(e) {
+  e.preventDefault();
+  const w = document.getElementById("pinWaiter").value.trim();
+  const k = document.getElementById("pinKitchen").value.trim();
+  const o = document.getElementById("pinOwner").value.trim();
+  if (w.length < 4 || k.length < 4 || o.length < 4) return showToast("प्रत्येक PIN किमान 4 अंकी हवा!");
+  PINS = { waiter: w, kitchen: k, owner: o };
+  saveLocal();
+  if (sb) {
+    const rows = [
+      { role: "waiter", pin: w, updated_at: new Date().toISOString() },
+      { role: "kitchen", pin: k, updated_at: new Date().toISOString() },
+      { role: "owner", pin: o, updated_at: new Date().toISOString() }
+    ];
+    const { error } = await sb.from("app_pins").upsert(rows, { onConflict: "role" });
+    if (error) return showToast("PIN sync error: " + error.message);
+  }
+  showToast("All PINs updated live!");
 }
 function render() {
   document.getElementById("roleLabel").textContent = role.toUpperCase();
@@ -224,7 +330,7 @@ function render() {
   if (role === "login") {
     nav.innerHTML = "";
     app.innerHTML = `<div class="card"><h3>Select Role (Royal Plaza)</h3>
-      <p class="muted" style="margin:6px 0 14px">Customer: No PIN | Waiter: 1111 | Kitchen: 2222 | Owner: 9999</p>
+      <p class="muted" style="margin:6px 0 14px">Customer: No PIN | Staff: PIN protected (Owner tab मधून बदलता येतो)</p>
       <div class="grid-2">
         <button class="btn" onclick="switchRole('customer')">Customer</button>
         <button class="btn btn-gold" onclick="switchRole('waiter')">Waiter</button>
@@ -246,10 +352,16 @@ function render() {
       app.innerHTML = `<div class="row" style="margin-bottom:10px"><b>Table #${tableNo}</b><span class="muted">Zero Commission Direct Order</span></div>
         <div class="cat-tabs">${cats.map(c => `<button class="cat-tab ${selectedCat===c?'active':''}" onclick="selectedCat='${c}';render()">${c}</button>`).join("")}</div>
         ${list.map(m => {
-          const inCart = cart.find(c => c.id == m.id);
-          return `<div class="card row" style="opacity:${m.available?1:0.5}">
-            <div><div><span class="dot ${m.is_veg?'veg':'nonveg'}"></span><b>${m.name}</b></div>
-            <div class="muted">${m.category} ${!m.available?'· Sold Out':''}</div><div class="price">₹${m.price}</div></div>
+          const inCart = cart.find(c => String(c.id) === String(m.id));
+          return `<div class="card row" style="opacity:${m.available?1:0.55}">
+            <div class="dish-left">
+              <img class="dish-thumb" src="${imgSrc(m.image_url)}" alt="${m.name}" onerror="this.onerror=null;this.src=FALLBACK_IMG" />
+              <div>
+                <div><span class="dot ${m.is_veg?'veg':'nonveg'}"></span><b>${m.name}</b></div>
+                <div class="muted">${m.category} ${!m.available?'· Sold Out':''}</div>
+                <div class="price">₹${m.price}</div>
+              </div>
+            </div>
             ${m.available ? (inCart
               ? `<div class="row"><button class="btn btn-sm btn-outline" onclick="changeQty('${m.id}',-1)">-</button><b>${inCart.qty}</b><button class="btn btn-sm" onclick="changeQty('${m.id}',1)">+</button></div>`
               : `<button class="btn btn-sm" onclick="addToCart('${m.id}')">+ Add</button>`) : `<span class="muted">N/A</span>`}
@@ -288,7 +400,11 @@ function render() {
       }).join("") + `</div>`;
     } else if (tab === "worder") {
       app.innerHTML = `<div class="row" style="margin-bottom:8px"><h3>Take Order: Table ${activeWaiterTable}</h3><button class="btn btn-sm" onclick="placeOrder(${activeWaiterTable})">Send (${cart.reduce((s,c)=>s+c.qty,0)})</button></div>` +
-        menu.filter(m => m.available).map(m => `<div class="card row"><div><b>${m.name}</b><div class="muted">₹${m.price}</div></div><button class="btn btn-sm" onclick="addToCart('${m.id}')">+ Add</button></div>`).join("");
+        menu.filter(m => m.available).map(m => `<div class="card row">
+          <div class="dish-left"><img class="dish-thumb" src="${imgSrc(m.image_url)}" alt="${m.name}" onerror="this.onerror=null;this.src=FALLBACK_IMG" />
+          <div><b>${m.name}</b><div class="muted">${m.category} · ₹${m.price}</div></div></div>
+          <button class="btn btn-sm" onclick="addToCart('${m.id}')">+ Add</button>
+        </div>`).join("");
     } else {
       const active = orders.filter(o => o.status !== "Paid");
       app.innerHTML = `<h3>Active Bills & Serving</h3>` + (!active.length ? `<div class="card muted" style="margin-top:8px">All tables settled.</div>` :
@@ -315,18 +431,58 @@ function render() {
   if (role === "owner") {
     nav.innerHTML = `
       <button class="${tab==='sales'?'active':''}" onclick="tab='sales';render()">Sales</button>
-      <button class="${tab==='menu_mgr'?'active':''}" onclick="tab='menu_mgr';render()">Menu Rates</button>`;
+      <button class="${tab==='menu_mgr'?'active':''}" onclick="tab='menu_mgr';render()">Menu</button>
+      <button class="${tab==='pins'?'active':''}" onclick="tab='pins';render()">PINs</button>`;
     if (tab === "sales") {
       const paid = orders.filter(o => o.status === "Paid");
       const revenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
       app.innerHTML = `<div class="grid-2"><div class="card kpi"><div class="muted">Total Orders</div><h2>${orders.length}</h2></div><div class="card kpi"><div class="muted">Total Sales</div><h2>₹${revenue}</h2></div></div>
         <div class="card"><b>Recent Orders (${paid.length} Paid)</b>${orders.slice(0,10).map(o => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)"><div><b>T${o.table_no} · ${o.id}</b><div class="muted">${o.status}</div></div><b>₹${o.total}</b></div>`).join("")}</div>`;
+    } else if (tab === "menu_mgr") {
+      const editing = editingDishId ? menu.find(m => String(m.id) === String(editingDishId)) : null;
+      app.innerHTML = `
+        <form id="dishForm" class="card" onsubmit="saveDishForm(event)">
+          <h3>${editing ? "Edit Dish" : "Add New Dish"}</h3>
+          <label>Dish Name<input id="dishName" required value="${editing ? editing.name.replace(/"/g,'&quot;') : ''}" placeholder="e.g. Paneer Chilli" /></label>
+          <div class="grid-2">
+            <label>Category<input id="dishCat" required value="${editing ? editing.category.replace(/"/g,'&quot;') : 'Starters'}" placeholder="Starters / Main Course" /></label>
+            <label>Price (₹)<input id="dishPrice" type="number" min="1" required value="${editing ? editing.price : ''}" placeholder="240" /></label>
+          </div>
+          <div class="grid-2">
+            <label>Type<select id="dishVeg"><option value="true" ${editing && editing.is_veg ? 'selected' : ''}>Veg</option><option value="false" ${editing && !editing.is_veg ? 'selected' : ''}>Non-Veg</option></select></label>
+            <label>Photo URL (https://...)<input id="dishImg" value="${editing ? (editing.image_url || '').replace(/"/g,'&quot;') : ''}" placeholder="Direct image link" /></label>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn" type="submit" style="flex:1">${editing ? "Save Changes" : "+ Add Dish"}</button>
+            ${editing ? `<button class="btn btn-outline" type="button" onclick="cancelEditDish()">Cancel</button>` : ''}
+          </div>
+        </form>
+        <h3>Menu Items (${menu.length})</h3>` +
+        menu.map(m => `<div class="card row">
+          <div class="dish-left">
+            <img class="dish-thumb" src="${imgSrc(m.image_url)}" alt="${m.name}" onerror="this.onerror=null;this.src=FALLBACK_IMG" />
+            <div>
+              <div><span class="dot ${m.is_veg?'veg':'nonveg'}"></span><b>${m.name}</b></div>
+              <div class="muted">${m.category} · ₹${m.price} ${!m.available?'· Off':''}</div>
+            </div>
+          </div>
+          <div class="actions-col">
+            <div class="row">
+              <button class="btn btn-sm btn-outline" onclick="startEditDish('${m.id}')">Edit</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteDish('${m.id}')">Delete</button>
+            </div>
+            <button class="btn btn-sm ${m.available?'btn-gold':'btn-outline'}" onclick="toggleMenuAvail('${m.id}')">${m.available?'Disable':'Enable'}</button>
+          </div>
+        </div>`).join("");
     } else {
-      app.innerHTML = `<h3>Instant Menu & Rate Manager</h3>` + menu.map(m => `<div class="card row">
-        <div><b>${m.name}</b><div class="muted">${m.category}</div></div>
-        <div class="row"><input type="number" value="${m.price}" style="width:80px;margin:0;padding:6px" onchange="updateMenuPrice('${m.id}', this.value)" />
-        <button class="btn btn-sm ${m.available?'btn-outline':'btn-danger'}" onclick="toggleMenuAvail('${m.id}')">${m.available?'On':'Off'}</button></div>
-      </div>`).join("");
+      app.innerHTML = `<form class="card" onsubmit="savePins(event)">
+        <h3>Change Staff & Owner PINs</h3>
+        <p class="muted" style="margin:4px 0 10px">Save केल्यावर Supabase Realtime वरून सर्व डिव्हाइसवर अपडेट होईल.</p>
+        <label>Waiter PIN<input id="pinWaiter" value="${PINS.waiter}" maxlength="8" required /></label>
+        <label>Kitchen PIN<input id="pinKitchen" value="${PINS.kitchen}" maxlength="8" required /></label>
+        <label>Owner PIN<input id="pinOwner" value="${PINS.owner}" maxlength="8" required /></label>
+        <button class="btn" type="submit" style="width:100%;margin-top:12px">Update PINs</button>
+      </form>`;
     }
   }
 }
